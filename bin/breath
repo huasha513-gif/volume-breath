@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""命令行入口(会话外用): breath status|undo|doctor|config|todo-done|run --session SID ...  (会话内用 /volume-breath:* 斜杠命令)"""
+import os
+import sys
+
+LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
+sys.path.insert(0, LIB)
+
+
+def latest_sid():
+    import engine
+    d = engine.state_dir()
+    fs = sorted((os.path.getmtime(os.path.join(d, f)), f[:-5]) for f in os.listdir(d) if f.endswith(".json") and ".tmp" not in f)
+    return fs[-1][1] if fs else None
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
+    if cmd == "doctor":
+        import doctor
+        return doctor.main()
+    if cmd == "config":
+        import config
+        sys.argv = ["config"] + sys.argv[2:]
+        return config.main()
+    if cmd in ("status", "undo", "run", "todo-done"):
+        import engine
+        argv = sys.argv[1:]
+        if cmd != "run" and "--session" not in argv:
+            sid = os.environ.get("CLAUDE_SESSION_ID") or latest_sid()
+            if not sid:
+                print("没有任何呼吸记录")
+                return 1
+            argv += ["--session", sid]
+        return engine.main(argv)
+    print(__doc__)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""volume-breath 配置: 一个 JSON 文件, 缺的键用缺省. 全部阈值都能改(测试用低阈值, 如 trigger_tokens=60000)."""
+import json
+import os
+import shutil
+import sys
+
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+DEFAULTS = {
+    "trigger_tokens": 600000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
+    "keep_raw": 300000,              # 切点之后原话保留多少 token(换算后的估值)
+    "mode": "auto",                  # auto: 在 tmux 里=tmux 模式, 否则手动模式; 也可写死 "tmux" / "manual"
+    "confirm_before_graft": False,   # True: 回忆写好后只提醒, 你输入 /volume-breath:go 确认才接回
+    "first_breath": "from_now",      # 会话里已有老式压缩摘要、又没有卷册时: "from_now"(默认, 老式摘要原样收成第 1 卷) / "ask"(先问一次, 要确认)
+    "model": None,                   # 写卷用的模型; None=用会话文件里最近一次的模型
+    "write_effort": "high",
+    "index_effort": "medium",
+    "claude_bin": None,              # claude 可执行文件; None=钩子里取启动本会话的那个(CLAUDE_CODE_EXECPATH), 再不行 PATH 里找
+    "words": None,                   # 摘要词文件; None=插件自带 words/summary_words.md
+    "persona_files": ["<config>/CLAUDE.md", "<cwd>/CLAUDE.md"],   # 写卷时带上的人设/规矩文件(只读); 一个都没有也能写
+    "persona_max_chars": 6000,
+    "max_chars": 20000,              # 新卷字数上限
+    "archive_threshold": 50000,      # 现役卷合计超过这么多 token, 最老的卷整卷归档
+    "archive_full_keep": 2,
+    "old_items_chars": 40000,
+    "landmark_chars": 2500,
+    "no_landmarks": False,
+    "reseed_landmarks": False,
+    "day_gap_h": 4.0,
+    "night_span_max_h": 24.0,        # 同一夜从头到尾最长几个钟头, 超了切开
+    "topic_gap_min": 20.0,
+    "cut_band": [0.5, 1.5],
+    "day_band": [0.4, 1.5],
+    "write_retries": 2,
+    "retry_wait": 120,
+    "fix_rounds": 2,                # 核对不过照原话改几回(第一卷最长, 1 回常不够)
+    "banned_words": [],              # 禁词表: 新卷里出现就判红
+    "todo_book": None,               # 可选: 你的待办文件(md); 没有就静默跳过 P11 待办核对
+    "todo_done": None,               # 可选: 已办完的条目文件
+    "audit": True,                   # 呼吸前派兵查漏、没有待办本时自动建两本; False = 只写回忆, 什么兵都不起、什么本子都不建
+    "audit_model": "sonnet",         # 核账兵的模型(默认订阅 Sonnet 5.5); 可换别的模型, 换了没测过
+    "audit_model_id": "claude-sonnet-5-5",   # audit_model 是 "sonnet" 时, 把 sonnet 别名指到这个模型号(设成 None = 用你本机 sonnet 别名原本指的)
+    "audit_effort": "high",
+    "audit_cmd": None,               # 自己指一条命令来当兵(列表, 提示词从标准输入进、交回单从标准输出出); 缺省按上面几项自己拼
+    "audit_timeout": 3600,           # 兵最多跑多久(秒); 超了停掉、交一张"没跑成"的纸条、接着呼吸
+    "audit_root": None,              # 兵的工地(备份、提示词、交回单); None = <数据目录>/audit
+    "audit_prompt": None,            # 兵的提示词模板; None = 插件自带 words/audit_prompt.md
+    "todo_net_min": 5,               # 兜底网"看动静": 回忆写好后, 待办本、窗、人都安静这么多分钟还没报整理好 → 提醒; 提醒后再安静这么久 → 程序替窗起兵
+    "quiz": True,
+    "quiz_model": "sonnet",
+    "quiz_n": 8,
+    "quiz_min": 6,
+    "size_guard_bytes": 1600000000,  # 会话文件到这个大小就提醒(上游 issue #97229: 过大会读档卡死)
+    "grace_s": 2.0,                  # tmux 模式: 窗空闲后再等几秒确认没有半路上的字
+    "graft_settle_s": 0,             # tmux 模式: 窗空闲后接回前多等几秒让窗里那一轮说完(缺省 0; 无论多少, 这几秒里会话文件长了都不接)
+    "graft_wait_s": 21600,           # 写好以后最多等多久接回(等空闲/等你确认), 超了放弃这次
+    "graft_check": "expect",         # 接回成没成怎么核(下一次真请求的用量): "expect"=老尺没过再看预计该降多少; "ratio"=只用老尺(降到九成以下)
+    "drop_open_pack": True,          # 保留段里的会话开场包(重开时系统贴的设置/技能单/工具名清单)不进保留名单: 接回后系统会重新贴一份, 留着就是两份
+    "drop_probe": True,              # 保留段里 /context 的输出也不留
+    "cut_tiers": True,               # 选不出理想切点时的四档兜底(多留不超 1.5 倍 → 少留不低于 0.4 倍 → 多留到 2.5 倍 → 停)
+    "image_count": "fixed",          # 图怎么估: "fixed"=一张固定 4000 字; "by_size"=按宽高
+    "human_lines_stamped": False,    # True: 只有行首带 [年-月-日 时:分] 的才算人的话(别的进程也往这个窗里打字、而人的话都带这个头的环境用)
+    "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
+}
+
+
+def data_dir():
+    """状态/卷册/配置放哪: <配置目录>/volume-breath(会话内的钩子和会话外的命令行算出同一处; 可用 VOLUME_BREATH_HOME 改).
+    不用 CLAUDE_PLUGIN_DATA: 它只在钩子里有, 命令行里没有, 两边会对不上."""
+    d = os.environ.get("VOLUME_BREATH_HOME")
+    if not d:
+        base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        d = os.path.join(base, "volume-breath")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def load(cwd=None):
+    cfg = dict(DEFAULTS)
+    p = os.environ.get("VOLUME_BREATH_CONFIG") or os.path.join(data_dir(), "config.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            user = json.load(f)
+        cfg.update({k: v for k, v in user.items() if k in DEFAULTS})
+        cfg["_unknown"] = sorted(set(user) - set(DEFAULTS))
+    except FileNotFoundError:
+        pass
+    except ValueError as ex:
+        cfg["_error"] = f"配置文件读不懂: {p}: {ex}"
+    cfg["_path"] = p
+    cfg["words"] = cfg["words"] or os.path.join(PLUGIN_ROOT, "words", "summary_words.md")
+    cfg["claude_bin"] = cfg["claude_bin"] or os.environ.get("VOLUME_BREATH_CLAUDE") or os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude") or "claude"
+    files = []
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    for f in cfg["persona_files"]:
+        f = f.replace("<config>", base)
+        files.append(f.replace("<cwd>", cwd) if "<cwd>" in f and cwd else f) if ("<cwd>" not in f or cwd) else None
+    cfg["persona_files"] = files
+    return cfg
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "init":
+        p = os.path.join(data_dir(), "config.json")
+        if os.path.exists(p):
+            print("已有配置:", p)
+        else:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({k: v for k, v in DEFAULTS.items() if k in ("trigger_tokens", "keep_raw", "mode", "confirm_before_graft", "first_breath")},
+                          f, ensure_ascii=False, indent=2)
+            print("写了缺省配置:", p)
+        return 0
+    print(json.dumps({k: v for k, v in load().items()}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

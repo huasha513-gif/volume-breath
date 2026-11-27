@@ -1,0 +1,16 @@
+{
+  "name": "volume-breath-local",
+  "owner": {
+    "name": "volume-breath contributors"
+  },
+  "plugins": [
+    {
+      "name": "volume-breath",
+      "source": "./",
+      "description": "分卷呼吸: 长会话的卷式回忆(写卷 / 归档 / 接回 / 背书考)"
+    }
+  ],
+  "metadata": {
+    "description": "volume-breath 分卷呼吸插件的本地市场"
+  }
+}
