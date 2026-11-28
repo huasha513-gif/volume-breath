@@ -1,6 +1,6 @@
 {
   "name": "volume-breath",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "分卷呼吸: 长会话快满时, 用同一个模型把最老的一段写成一卷五栏回忆(程序逐字核原话), 追加进会话文件再重新读档; 旧卷一字不改, 老的归档。Volume-based memory breathing for very long Claude Code sessions.",
   "author": {"name": "volume-breath contributors"},
   "license": "MIT",

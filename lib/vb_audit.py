@@ -9,6 +9,7 @@
 兵的提示词只认这个窗的这两本、这个窗的这份会话文件, 最前面钉"只许改这两本"(words/audit_prompt.md).
 """
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -91,18 +92,30 @@ def project_key(cwd):
     return (re.sub(r"[^\w\-]+", "_", os.path.basename(c.rstrip("/")) or "root") or "root") + "_" + hashlib.sha1(c.encode()).hexdigest()[:6]
 
 
-def auto_dir(cwd):
-    return os.path.join(cfgmod.data_dir(), "books", project_key(cwd))
+def book_key(cfg=None):
+    """可选的本子名: 环境变量 VOLUME_BREATH_BOOK_KEY 优先, 再看 config 的 book_key; 都没有 = None(照旧按目录算).
+    只留字母数字下划线横线(别的换成下划线, 改过的再加 6 位哈希免得撞名), 所以不会写出数据目录外面去."""
+    raw = (os.environ.get("VOLUME_BREATH_BOOK_KEY") or "").strip() or str((cfg or {}).get("book_key") or "").strip()
+    if not raw:
+        return None
+    safe = re.sub(r"[^\w\-]+", "_", raw).strip("_")[:60]
+    if safe != raw or not safe:
+        safe = (safe or "key") + "_" + hashlib.sha1(raw.encode()).hexdigest()[:6]
+    return safe
 
 
-def auto_paths(cwd):
-    d = auto_dir(cwd)
+def auto_dir(cwd, cfg=None):
+    return os.path.join(cfgmod.data_dir(), "books", book_key(cfg) or project_key(cwd))
+
+
+def auto_paths(cwd, cfg=None):
+    d = auto_dir(cwd, cfg)
     return os.path.join(d, "待办.md"), os.path.join(d, "完结.md")
 
 
 def books_for(cfg, cwd):
     """这个窗这回用哪两本 → dict(todo, done, auto, exists). 配了待办本就原样用(不改格式、不另建); 没配才用自己数据目录里的两本(没有就待建)."""
-    t, d = auto_paths(cwd)
+    t, d = auto_paths(cwd, cfg)
     if cfg.get("todo_book") and os.path.abspath(cfg["todo_book"]) != os.path.abspath(t):
         return {"todo": cfg["todo_book"], "done": cfg.get("todo_done"), "auto": False, "exists": os.path.isfile(cfg["todo_book"])}
     return {"todo": t, "done": d, "auto": True, "exists": os.path.isfile(t)}
@@ -115,9 +128,9 @@ DONE_HEAD = ("# 完结本（volume-breath 自动建的）\n\n"
              "> 待办本里办完、作废的条目原文挪到这里，下面一行写依据和日期。\n\n")
 
 
-def ensure_auto_books(cwd):
+def ensure_auto_books(cwd, cfg=None):
     """建两本(已有的不动). 返回 True = 这回新建了."""
-    t, d = auto_paths(cwd)
+    t, d = auto_paths(cwd, cfg)
     os.makedirs(os.path.dirname(t), exist_ok=True)
     made = False
     for p, head in ((t, TODO_HEAD), (d, DONE_HEAD)):
@@ -126,6 +139,51 @@ def ensure_auto_books(cwd):
                 f.write(head)
             made = True
     return made
+
+
+# ───────────────────────── 写入锁 ─────────────────────────
+def lock_targets(books):
+    """兵实际会写的两本(非空的待办本、完结本)的真实路径, 去重、排序: 软链别名、共用同一本都归到同一把锁."""
+    ps = {os.path.realpath(p) for p in (books.get("todo"), books.get("done")) if p}
+    return sorted(ps)
+
+
+def lock_path(target):
+    """一个路径对应的锁文件: 放在本子真实路径的旁边, 叫 .<真实文件名>.breath.lock. 按真实路径定位, 软链别名、
+    不同数据目录(VOLUME_BREATH_HOME / CLAUDE_CONFIG_DIR 不同)指到同一本时, 拿的都是同一个锁文件."""
+    real = os.path.realpath(target)
+    return os.path.join(os.path.dirname(real), "." + os.path.basename(real) + ".breath.lock")
+
+
+def try_lock(books):
+    """对兵要写的每个真实路径按固定顺序各拿一把独占文件锁(不等). 返回 (句柄列表, None) = 全拿到; (None, "busy") = 有一把被别的兵握着;
+    (None, "error:...") = 锁文件开不了/锁不上. 任何一把没拿到就把已拿的全放掉. 进程死了内核自动放锁; 句柄默认不让子进程继承(起兵时单独传给兵)."""
+    fds = []
+    try:
+        for target in lock_targets(books):
+            p = lock_path(target)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o644)
+            fds.append(fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        unlock(fds)
+        return None, "busy"
+    except OSError as ex:
+        unlock(fds)
+        return None, f"error:{type(ex).__name__}"
+    if not fds:
+        return None, "error:NoTarget"
+    return fds, None
+
+
+def unlock(fds):
+    """只关自己手里的这份句柄, 不用 LOCK_UN(它会连兵手里同一个打开的文件描述一起放掉). 传给兵的话, 锁还跟着兵握着, 兵退出才真放."""
+    for fd in fds or ():
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 # ───────────────────────── 兵 ─────────────────────────
@@ -229,6 +287,9 @@ class Auditor:
         self.outbox = []            # [{text, tries, at}]
         self.hold_until = 0.0
         self.result = None
+        self.lock_fd = None
+        self.lock_wait_since = None
+        self.lock_told = False
 
     # —— 纸条 ——
     def note(self, kind, **kw):
@@ -260,7 +321,51 @@ class Auditor:
                 self.log(f"纸条试了 {SAY_TRIES} 次都没递进窗, 放过: {o['text'][:60]}")
 
     # —— 起兵 ——
+    def _get_lock(self):
+        """起兵前拿这两本的锁. True = 拿到了, 可以起; False = 这拍不起: 别的会话的兵在改这两本(下一拍再试), 或锁上不了/等太久(已交"没跑成"纸条, 不起兵)."""
+        if self.lock_fd is not None:
+            return True
+        fds, err = try_lock(self.books)
+        if fds is not None:
+            self.lock_fd = fds
+            self.lock_wait_since = None
+            return True
+        if err != "busy":
+            self.log(f"写入锁拿不到({err}), 这回不起兵: {lock_targets(self.books)}")
+            self.spawned = True
+            self.au = None
+            self.finish_fail(f"写入锁上不了（{err}），为免两个兵同时改这两本，这回不查漏了")
+            return False
+        t = self.now()
+        if self.lock_wait_since is None:
+            self.lock_wait_since = t
+            self.log("另一个会话的兵正在改这两本，等它交回再起")
+        if not self.lock_told:
+            self.lock_told = True
+            push_human(self.sid, vb_notes.render("books_busy", self.notes_dir))
+        limit = float(self.cfg.get("audit_timeout") or 3600)
+        if t - self.lock_wait_since > limit:
+            self.spawned = True
+            self.au = None
+            self.finish_fail(f"另一个会话的兵一直握着这两本，等了超过 {int(limit // 60)} 分钟，这回不查漏了")
+        return False
+
+    def _release_lock(self):
+        fds, self.lock_fd = self.lock_fd, None
+        unlock(fds)
+
     def start(self, reason):
+        """起兵. 返回 False = 锁被别的会话的兵握着, 没起(下一拍再试); True = 已处理(起了或没起成、已交了纸条)."""
+        if not self._get_lock():
+            return False
+        try:
+            self._start(reason)
+        except BaseException:
+            self._release_lock()
+            raise
+        return True
+
+    def _start(self, reason):
         cfg = self.cfg
         root = cfg.get("audit_root") or os.path.join(cfgmod.data_dir(), "audit")
         now = datetime.datetime.now()
@@ -297,7 +402,8 @@ class Auditor:
             fin, fout, ferr = open(pp, "rb"), open(rp, "wb"), open(ep, "wb")
             try:
                 self.proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd=self.cwd if self.cwd and os.path.isdir(self.cwd) else wd,
-                                             env=env, start_new_session=True)
+                                             env=env, start_new_session=True,
+                                             pass_fds=tuple(self.lock_fd or ()))
             finally:
                 fin.close(); fout.close(); ferr.close()
         except OSError as ex:
@@ -306,11 +412,13 @@ class Auditor:
         push_human(self.sid, f"【呼吸·核账】已起兵查漏（工地 {wd}），他收完之前先不接回。")
 
     def finish_ok(self, text):
+        self._release_lock()
         self.finished = True
         self.result = {"ok": True, "text": text}
         self.note("audit_back", summary=summarize(text), path=self.au["result"])
 
     def finish_fail(self, why):
+        self._release_lock()
         self.finished = True
         self.result = {"ok": False, "why": why}
         wd = self.au["wd"] if self.au else "(没建工地)"
@@ -372,8 +480,8 @@ class Auditor:
             self.reminded_at = t
             self.note("todo_remind")
         elif step == "spawn":
-            self.start("兜底网: 窗没报整理好了")
-            self.note("todo_spawned")
+            if self.start("兜底网: 窗没报整理好了"):
+                self.note("todo_spawned")
         return True
 
 

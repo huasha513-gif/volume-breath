@@ -1,4 +1,4 @@
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.0）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.1）
 
 长会话越聊越长，Claude Code 自带的自动压缩会把前面的事一把揉成一段摘要：规矩、答应过的事、对方的原话、定过的数，都可能在里面走样。
 这个插件换一种办法：**会话快满时，把最老的一段原话，用同一个模型直接写成一"卷"（五栏：规矩 / 答应的事 / 按天发生了什么 / 对方的原话 / 对方定过的数），程序逐字核对原话和数字；旧卷一字不改；然后把"回忆块"接回会话，让窗口降下来。** 一次叫一次"呼吸"。
@@ -63,6 +63,7 @@ claude plugin install volume-breath@volume-breath-local
 | `graft_settle_s` | 0 | tmux 模式：窗空闲后接回前多等几秒让窗里那一轮说完；不管填几，接回前几秒会话文件还在长就不接 |
 | `banned_words` | [] | 新卷里不许出现的词，出现就重写；缺省空 |
 | `todo_book` / `todo_done` | null | 可选的待办文件；没有就跳过待办核对 |
+| `book_key` | null | 可选的本子名：自动建的两本放 `<数据目录>/books/<book_key>/`；不设 = 照旧按项目目录。环境变量 `VOLUME_BREATH_BOOK_KEY` 优先。见下面"同一个目录开好几个会话" |
 | `model` / `write_effort` / `index_effort` | 会话模型 / high / medium | 写卷用的模型和力度 |
 | `claude_bin` | 启动本会话的那个 claude | 写卷调的可执行文件 |
 | `archive_threshold` 等 | 见 `lib/config.py` | 归档门槛、日界/换话题间隔、字数上限、重试等，全部可调 |
@@ -93,6 +94,21 @@ claude plugin install volume-breath@volume-breath-local
 - **配了 `todo_book`**：用你的两本，原样用，不改格式、不另建。tmux 模式下窗先整理待办，整理完在终端跑 `breath todo-done --session <会话号>`（开始呼吸时纸条里给了完整命令）报一声，插件才起兵。窗忘了报：兜底网**只看时间**——回忆写好后待办本、窗、人都安静 `todo_net_min`（缺省 5）分钟 → 提醒一次；提醒后再安静这么久还没报 → 程序替窗起兵。待办本被改、窗在忙、有人说话，都让计时重来。手动模式不走兜底网，回忆一写好就起兵。
 - **关掉**：config.json 里 `"audit": false`——只写回忆，不起兵、不建本子（`BREATH_AUDIT=off` 环境变量同效）。
 - 相关配置：`audit_model` / `audit_model_id` / `audit_effort` / `audit_cmd`（自己指一条命令当兵）/ `audit_timeout`（缺省 3600 秒）/ `audit_root` / `audit_prompt` / `todo_net_min`。
+
+## 同一个目录开好几个会话
+
+**默认共用。** 自动建的两本（「待办.md」「完结.md」）是按**项目目录**算的，跟会话号无关：同一个目录里开几个会话、都用默认配置，它们共用同一对本子（各自的回忆卷还是分开的，只有待办本/完结本共用）。一个人陪一个 AI 的用法，这正是想要的——换了会话、换了壳，账还接得上。
+
+**想让每个会话各记各的账**（比如同一个目录里几个分工不同的 Agent）：给每个会话起之前设不同的 `VOLUME_BREATH_BOOK_KEY`，例如
+
+```bash
+VOLUME_BREATH_BOOK_KEY=frontend claude
+VOLUME_BREATH_BOOK_KEY=backend  claude
+```
+
+两本就分别放在 `<数据目录>/books/frontend/` 和 `<数据目录>/books/backend/`；权限放行、纸条、`/volume-breath:doctor` 都跟着认这个路径。也可以在 config.json 里写 `"book_key": "名字"`（但 config 是全机一份，所有会话读到同一个名字；要每个会话不同，还得配合 `VOLUME_BREATH_CONFIG` 各指一份配置）；或者用 `VOLUME_BREATH_CONFIG` / `VOLUME_BREATH_HOME` 把配置或整个数据目录分开。名字里只留字母、数字、下划线、横线，别的字符会换掉，写不到数据目录外面去。你自己配了 `todo_book` 的，用的就是你配的两本，`book_key` 不管它们。
+
+**共用时有写入锁。** 起核账兵前，插件按兵实际要写的两本（待办本、完结本，各取真实路径；软链别名、两份配置共用同一本都算同一本）逐个拿文件锁，锁文件放在本子真实路径的旁边（`.<文件名>.breath.lock`），所以软链别名、不同数据目录指向同一本，拿的都是同一把锁。另一个会话的兵正在改这两本里的任何一本时，拿不全锁就不起，在会话里递一张纸条说"等它交回再起"，下一拍再试。锁交给兵本人握着：引擎先退出、兵还在写，锁就还在，兵退出才放（兵自己起的子进程也会接着握着，要等握着它的最后一个进程退出才真放）；兵交回、失败或超时都会放，进程死了锁自动释放。所以两个兵不会同时改同一本。等锁最多等 `audit_timeout`（缺省 3600 秒），再等不到这回就不查漏、不拦呼吸。锁文件开不了、锁不上时也是这回不查漏（递一张"没跑成"纸条），不会无锁起兵。锁只管插件起的兵，管不了你自己或别的程序同时手改这两本。
 
 ## 花多少
 
@@ -161,4 +177,4 @@ docs/design.md             设计说明
 
 ## English (short)
 
-volume-breath replaces Claude Code's lossy auto-compaction with "volumes": when the context nears a configurable threshold, a background worker writes the oldest segment as a structured, program-verified volume (rules / promises / day-by-day / verbatim quotes / stated numbers) using the same model, appends a compaction boundary plus the memory block to the session file (verified, undoable), and the session re-reads it (tmux: automatic; otherwise: `/exit` then `claude --resume <id>`). Install: `claude plugin marketplace add <path>` then `claude plugin install volume-breath@volume-breath-local`. Turn off idle compaction (`idleCompaction: false`). All thresholds are in `<config dir>/volume-breath/config.json`. 0.2.0: tested on 2.1.281 and 2.1.329. Cost: the hook only looks at the file size and never calls a model, and your normal turns keep using the prompt cache. Per breath, background `claude -p` calls that spend quota are: writing the volume (once, plus a directory call; rewrites if its checks fail), the pre-graft audit worker (once; `"audit": false`), the recall quiz after the graft (once; `"quiz": false`), and retries/rewrites when something goes wrong (`fix_rounds`, `write_retries`). On our own 200-dollar plan we have not noticed a clear change in quota; that is our experience, not a guarantee — actual usage depends on your model, plan and conversation length, so go by your own usage. The audit worker defaults to Sonnet 5.5 and can be swapped for Haiku (quality: test it yourself). The audit worker reads the session transcript and can only edit the two to-do books: it runs with Read/Grep/Glob/Edit/Write only (no Bash, no `bypassPermissions`), under `--permission-mode dontAsk` with path-scoped allow rules, so any other write is simply denied without a prompt. If no to-do book is configured, two are auto-created; `"audit": false` turns the worker and the auto books off. MIT licensed (see `LICENSE`). See CHANGELOG.md.
+volume-breath replaces Claude Code's lossy auto-compaction with "volumes": when the context nears a configurable threshold, a background worker writes the oldest segment as a structured, program-verified volume (rules / promises / day-by-day / verbatim quotes / stated numbers) using the same model, appends a compaction boundary plus the memory block to the session file (verified, undoable), and the session re-reads it (tmux: automatic; otherwise: `/exit` then `claude --resume <id>`). Install: `claude plugin marketplace add <path>` then `claude plugin install volume-breath@volume-breath-local`. Turn off idle compaction (`idleCompaction: false`). All thresholds are in `<config dir>/volume-breath/config.json`. 0.2.x: tested on 2.1.281 and 2.1.329. Cost: the hook only looks at the file size and never calls a model, and your normal turns keep using the prompt cache. Per breath, background `claude -p` calls that spend quota are: writing the volume (once, plus a directory call; rewrites if its checks fail), the pre-graft audit worker (once; `"audit": false`), the recall quiz after the graft (once; `"quiz": false`), and retries/rewrites when something goes wrong (`fix_rounds`, `write_retries`). On our own 200-dollar plan we have not noticed a clear change in quota; that is our experience, not a guarantee — actual usage depends on your model, plan and conversation length, so go by your own usage. The audit worker defaults to Sonnet 5.5 and can be swapped for Haiku (quality: test it yourself). The audit worker reads the session transcript and can only edit the two to-do books: it runs with Read/Grep/Glob/Edit/Write only (no Bash, no `bypassPermissions`), under `--permission-mode dontAsk` with path-scoped allow rules, so any other write is simply denied without a prompt. If no to-do book is configured, two are auto-created; `"audit": false` turns the worker and the auto books off. Several sessions in one directory (0.2.1): by default they share one pair of books (keyed by project directory); to give each session its own pair, set a different `VOLUME_BREATH_BOOK_KEY` per session (or `book_key` in config.json, or separate `VOLUME_BREATH_CONFIG` / `VOLUME_BREATH_HOME`) - the books then live in `<data dir>/books/<key>/`. When sessions do share a pair, the plugin takes a file lock (`flock`, lock file next to the to-do book) before starting the audit worker: if another session's worker is editing those books it waits and retries on the next tick, and the lock is released when the worker hands back, fails or times out (or the process dies), so two workers never edit the same books at once. The lock does not cover you or other programs editing the books by hand. MIT licensed (see `LICENSE`). See CHANGELOG.md.

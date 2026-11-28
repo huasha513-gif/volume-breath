@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+Several sessions in one directory (default behaviour unchanged)
+- New optional `book_key` (config) / `VOLUME_BREATH_BOOK_KEY` (environment, wins over config): the auto-created to-do/done books go to `<data dir>/books/<book_key>/` instead of the per-project-directory folder. Unset = exactly as before. Set a different value per session to give each its own pair. The audit worker's permission rules, the hand-off notes and `doctor` all follow the chosen path. The key is reduced to letters/digits/`_`/`-` so it cannot point outside the books folder; books you configured yourself (`todo_book`) are still used as they are.
+- Write lock: before the audit worker is started, the plugin takes an exclusive `flock` on each file the worker may write (the to-do book and the done book, each resolved with `realpath`, de-duplicated and locked in sorted order), using a lock file next to each real file (`.<name>.breath.lock`), so symlink aliases, two configs sharing one done book, and sessions with different data dirs pointing at the same books all lock the same thing. If another session's worker holds any of them, no worker is started, a one-line note is shown once, and the next tick (the existing fallback-net / start cadence, no new loop) tries again; a partial grab is released. The lock descriptors are handed to the worker process (`pass_fds`), so the lock lives as long as the worker does even if the engine exits first, and is dropped when the worker exits; the engine closes its own copy when the worker hands back, fails or times out. Waiting is capped at `audit_timeout`, after which that breath simply skips the audit. If a lock cannot be taken for any reason other than being held (lock directory or file cannot be opened, etc.) no worker is started and the usual "audit did not run" note is handed over instead.
+- README: new section "同一个目录开好几个会话" and an English sentence; new note `books_busy`; tests in `tests/test_books_key.py`.
+
 ## 0.2.0
 
 Packaging / safety (this release candidate)

@@ -11,6 +11,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
+import vb_audit  # noqa: E402
 
 OURS = "volume-breath"
 HOOK_EVENTS = ("UserPromptSubmit", "Stop", "SessionStart", "PreCompact", "PostToolUse")
@@ -148,6 +149,12 @@ def check(cwd=None, env_mode=None):
                     f"待办本: {cfg['todo_book']}" + ("" if os.path.isfile(os.path.expanduser(cfg["todo_book"])) else "(文件不在, 待办核对会跳过)")))
     else:
         out.append(("info", "没配待办本: 待办核对(P11)和归档前核②静默跳过, 不影响呼吸"))
+    if cfg.get("audit", True) and not cfg["todo_book"]:
+        key = vb_audit.book_key(cfg)
+        t, d = vb_audit.auto_paths(cwd, cfg)
+        src = ("环境变量 VOLUME_BREATH_BOOK_KEY" if os.environ.get("VOLUME_BREATH_BOOK_KEY") else "config 的 book_key") if key else "按项目目录"
+        out.append(("info", f"自动建的两本放 {os.path.dirname(t)}（{src}" + (f"，本子名 {key}" if key else "")
+                    + "）；同一目录开多个会话想各记各的账，给每个会话设不同的 VOLUME_BREATH_BOOK_KEY"))
     return out
 
 

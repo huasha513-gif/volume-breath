@@ -168,7 +168,7 @@ class Engine(Run):
             self.log("核账兵: 已关(audit=false), 只写回忆")
             return
         books = vb_audit.books_for(self.cfg, self.args.cwd)
-        if books["auto"] and vb_audit.ensure_auto_books(self.args.cwd):
+        if books["auto"] and vb_audit.ensure_auto_books(self.args.cwd, self.cfg):
             self.log(f"没有配待办本: 自动建了两本 {books['todo']} / {books['done']}")
             books["created"] = True
         elif books["auto"]:

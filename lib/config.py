@@ -38,6 +38,7 @@ DEFAULTS = {
     "banned_words": [],              # 禁词表: 新卷里出现就判红
     "todo_book": None,               # 可选: 你的待办文件(md); 没有就静默跳过 P11 待办核对
     "todo_done": None,               # 可选: 已办完的条目文件
+    "book_key": None,                # 可选: 自动建的两本放 <数据目录>/books/<book_key>/(None=照旧按项目目录算); 环境变量 VOLUME_BREATH_BOOK_KEY 优先; 同一目录开多个会话想各记各的账就给每个会话设不同的值
     "audit": True,                   # 呼吸前派兵查漏、没有待办本时自动建两本; False = 只写回忆, 什么兵都不起、什么本子都不建
     "audit_model": "sonnet",         # 核账兵的模型(默认订阅 Sonnet 5.5); 可换别的模型, 换了没测过
     "audit_model_id": "claude-sonnet-5-5",   # audit_model 是 "sonnet" 时, 把 sonnet 别名指到这个模型号(设成 None = 用你本机 sonnet 别名原本指的)

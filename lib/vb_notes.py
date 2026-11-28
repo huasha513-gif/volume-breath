@@ -26,13 +26,14 @@ KINDS = {
     "todo_spawned": "窗仍没报、程序已替窗起了核账兵(兜底网)",
     "start_audit": "到点、后台开始写(配了待办本、会派兵查漏的窗: 先整理待办, 整理完用命令报一声)",
     "todo_auto": "没有待办本、程序自动建了两本",
+    "books_busy": "要起核账兵时这两本被另一个会话的兵握着(写入锁), 先等(递一次)",
     "audit_back": "核账兵交回",
     "audit_fail": "核账兵没起成/没跑完",
     "gap": "接回后对账有漏记",
     "no_volume": "人说可以接了, 可没有写好的卷",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("reach1", "reach2", "fail", "todo_remind", "todo_spawned", "audit_back", "audit_fail", "gap", "no_volume", "unverified", "fallback")
+ONE_LINE = ("reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "no_volume", "unverified", "fallback")
 ONE_LINE_MAX = 120
 
 

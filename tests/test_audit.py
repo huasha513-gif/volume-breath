@@ -23,6 +23,12 @@ if "BOOM" in sys.argv:
     sys.exit(3)
 if "SLOW" in sys.argv:
     import time; time.sleep(60)
+for a in sys.argv:
+    if a.startswith("GATE="):
+        import os, time
+        t0 = time.time()
+        while not os.path.exists(a[5:]) and time.time() - t0 < 60:
+            time.sleep(0.05)
 if "EMPTY" in sys.argv:
     sys.exit(0)
 with open(todo, "a", encoding="utf-8") as f:
