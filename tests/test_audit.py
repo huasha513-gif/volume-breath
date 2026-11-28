@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """呼吸前派兵 + 自动建两本: 只测规矩(假兵、假时钟、假的递纸条), 不碰真 claude、不碰真 tmux、不碰真账本.
 运行: python3 tests/test_audit.py"""
+import json
 import os
 import sys
 import tempfile
@@ -19,6 +20,10 @@ import re, sys
 p = sys.stdin.read()
 m = re.search(r"只许改 (\S+) 和 (\S+) 这两本", p.splitlines()[0])
 todo, done = m.group(1), m.group(2)
+import os
+for a_ in sys.argv:
+    if a_.startswith("CWDFILE="):
+        open(a_[8:], "w").write(os.getcwd())
 if "BOOM" in sys.argv:
     sys.exit(3)
 if "SLOW" in sys.argv:
@@ -155,6 +160,13 @@ class Direct(Base):
         self.assertTrue(any("核账兵交回" in s and "补了 1 处" in s for s in self.said), self.said)
         self.assertTrue(any("核账兵交回" in s for s in A.pop_human("sid1")))
         self.assertEqual(A.pop_human("sid1"), [])
+
+    def test_soldier_runs_in_its_own_workdir_not_the_session_project(self):
+        mark = os.path.join(self.tmp, "cwd.txt")
+        a = self.auditor(self.cfg("CWDFILE=" + mark), self.own_books(), direct=True)
+        self.assertTrue(self.run_to_end(a))
+        self.assertEqual(os.path.realpath(open(mark).read()), os.path.realpath(a.au["wd"]))
+        self.assertNotEqual(os.path.realpath(open(mark).read()), os.path.realpath(self.cwd))
 
     def test_manual_mode_no_say_only_human_messages(self):
         a = self.auditor(self.cfg(), self.own_books(), direct=True, say=False)
@@ -327,6 +339,13 @@ class EngineGlue(unittest.TestCase):
 
 
 class PermissionArgs(unittest.TestCase):
+    def test_no_project_mcp_servers_whatever_the_project_has(self):
+        cfg = dict(config.DEFAULTS, claude_bin="claude")
+        argv, _ = A.audit_argv_env(cfg, {}, session_file="/s/a.jsonl", books={"todo": "/b/待办.md", "done": "/b/完结.md"}, wd="/w/x")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(json.loads(argv[argv.index("--mcp-config") + 1]), {"mcpServers": {}})
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "project")
+
     def test_no_bypass_no_bash_only_two_books_writable(self):
         cfg = dict(config.DEFAULTS, claude_bin="claude")
         argv, _ = A.audit_argv_env(cfg, {}, session_file="/s/a.jsonl", books={"todo": "/b/待办.md", "done": "/b/完结.md"}, wd="/w/x")

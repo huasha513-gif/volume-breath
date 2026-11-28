@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+Security
+- The audit worker no longer runs with the session project as its working directory. It runs in its own work directory, so the project's `.claude/settings.json` / `settings.local.json` (a broad allow rule such as `Edit(**)` there used to widen the worker's write permission, because the worker loads the `project` setting source) and `.mcp.json` no longer reach it. It is also started with `--strict-mcp-config` and an empty `--mcp-config`, so no MCP server (project, user or account connectors) is started for it. The allow rules the plugin passes (read the session file and the work dir, read/edit the two books) are unchanged. Tests: `tests/test_audit.py` (argv carries the strict MCP flags; the worker's cwd is its work directory).
+
+Docs
+- README: new "推荐配置（全自动呼吸）" section (idle compaction off, tmux mode, what `block_auto_compact` does, its default `false`, benefit and risk); new "三样东西别混" section (session transcript / volumes / the model's context right now); a one-line guide on when to use tmux mode and when manual mode; the audit worker section and the English paragraph state the new cwd / MCP behaviour. No default changed.
+
 ## 0.2.2
 
 - Docs: README, docs/design.md and the engine header no longer say the plugin types `/context` after grafting; whether a graft worked is checked by the hook on the next real request.

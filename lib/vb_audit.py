@@ -28,6 +28,7 @@ PROMPT_FILE = os.path.join(os.path.dirname(HERE), "words", "audit_prompt.md")
 HEAD_RE = re.compile(r"核账兵交回[｜|]\s*补\s*(\d+)\s*处[｜|]\s*挪完结\s*(\d+)\s*条[｜|]\s*拿不准\s*(\d+)\s*条")
 SAY_RETRY_S = 60.0
 SAY_TRIES = 3
+EMPTY_MCP_CONFIG = '{"mcpServers":{}}'   # 配 --strict-mcp-config: 项目 .mcp.json、你自己全局配的、账号连接器的 MCP 一个都不起
 AFTER_SAY_S = 8.0          # 纸条递进窗后窗要开一轮, 这几秒里不许接回(免得抢在那一轮前面)
 
 
@@ -257,7 +258,8 @@ def audit_argv_env(cfg, base_env=None, *, session_file=None, books=None, wd=None
     model = cfg.get("audit_model") or "sonnet"
     if model == "sonnet" and cfg.get("audit_model_id"):
         env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = cfg["audit_model_id"]
-    return ([cfg["claude_bin"], "-p", "--setting-sources", "project", "--model", model, "--effort", cfg.get("audit_effort") or "high"]
+    return ([cfg["claude_bin"], "-p", "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", EMPTY_MCP_CONFIG,
+             "--model", model, "--effort", cfg.get("audit_effort") or "high"]
             + audit_permission_args(session_file, books or {}, wd)), env
 
 
@@ -407,7 +409,7 @@ class Auditor:
         try:
             fin, fout, ferr = open(pp, "rb"), open(rp, "wb"), open(ep, "wb")
             try:
-                self.proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd=self.cwd if self.cwd and os.path.isdir(self.cwd) else wd,
+                self.proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd=wd,
                                              env=env, start_new_session=True,
                                              pass_fds=tuple(self.lock_fd or ()))
             finally:
