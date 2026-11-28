@@ -2,10 +2,10 @@
 """呼吸前派兵查漏 + 没有待办本时自动建两本. 只管"什么时候起兵、起什么兵、兵回来怎么交", 不碰会话文件和接回.
 
 两种起法:
-  direct: 手动模式、或用的是自动建的两本(窗不知道这两本, 没法让它报"整理好了") → 回忆一写好就起兵.
+  direct: 用的是自动建的两本(窗不知道这两本, 没法让它报"整理好了") → 回忆一写好就起兵.
   net   : tmux 模式、用的是你自己配的待办本 → 等窗报"整理好了"(breath todo-done); 窗忘了报就走兜底网(vb_flow.todo_net_step, 只看时间):
           回忆写好后待办本、窗、人都安静 N 分钟 → 提醒一次; 提醒后再安静 N 分钟还没报 → 程序替窗起兵.
-兵没收完, 引擎不接回(hold); 兵收完交回一张纸条(递进窗; 手动模式只给人看). 兵超时/没起成/没跑完: 记一笔、交一张"没跑成"的纸条, 不拦呼吸.
+兵没收完, 引擎不接回(hold); 兵收完交回一张纸条(递进窗). 兵超时/没起成/没跑完: 记一笔、交一张"没跑成"的纸条, 不拦呼吸.
 兵的提示词只认这个窗的这两本、这个窗的这份会话文件, 最前面钉"只许改这两本"(words/audit_prompt.md).
 """
 import datetime
@@ -63,7 +63,7 @@ def human_path(sid):
 
 
 def push_human(sid, text):
-    """给人看的话(手动模式、或 tmux 里也想让人知道的): 追加一行, 钩子下次醒来读出来显示并清掉."""
+    """给人看的话(tmux 里也想让人在屏上知道的): 追加一行, 钩子下次醒来读出来显示并清掉."""
     with open(human_path(sid), "a", encoding="utf-8") as f:
         f.write(text.replace("\n", " ") + "\n")
 
@@ -478,7 +478,7 @@ class Auditor:
             self.start("窗报了整理好了")
             return True
         if self.direct:
-            self.start("直接起(手动模式或自动建的两本)")
+            self.start("直接起(自动建的两本)")
             return True
         step = vb_flow.todo_net_step(
             started_at=self.started_at, ready_at=self.ready_at, todo_done_at=rep, now=t, audit_on=True, reminded_at=self.reminded_at,

@@ -168,7 +168,7 @@ class Direct(Base):
         self.assertEqual(os.path.realpath(open(mark).read()), os.path.realpath(a.au["wd"]))
         self.assertNotEqual(os.path.realpath(open(mark).read()), os.path.realpath(self.cwd))
 
-    def test_manual_mode_no_say_only_human_messages(self):
+    def test_without_say_only_human_messages(self):
         a = self.auditor(self.cfg(), self.own_books(), direct=True, say=False)
         self.run_to_end(a)
         self.assertEqual(self.said, [])
@@ -312,7 +312,7 @@ class EngineGlue(unittest.TestCase):
         c = config.load(self.tmp)
         c.update(cfg)
         logs = []
-        return types.SimpleNamespace(cfg=c, args=types.SimpleNamespace(cwd=self.tmp), mode="manual", pane=None, sid="sid9", path="/x", log=logs.append,
+        return types.SimpleNamespace(cfg=c, args=types.SimpleNamespace(cwd=self.tmp), pane=None, sid="sid9", path="/x", log=logs.append,
                                      vols=types.SimpleNamespace(meta=None), auditor=None, logs=logs)
 
     def test_switch_off_creates_nothing_and_starts_nothing(self):

@@ -10,7 +10,6 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS = {
     "trigger_tokens": 600000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
     "keep_raw": 300000,              # 切点之后原话保留多少 token(换算后的估值)
-    "mode": "auto",                  # auto: 在 tmux 里=tmux 模式, 否则手动模式; 也可写死 "tmux" / "manual"
     "confirm_before_graft": False,   # True: 回忆写好后只提醒, 你输入 /volume-breath:go 确认才接回
     "first_breath": "from_now",      # 会话里已有老式压缩摘要、又没有卷册时: "from_now"(默认, 老式摘要原样收成第 1 卷) / "ask"(先问一次, 要确认)
     "model": None,                   # 写卷用的模型; None=用会话文件里最近一次的模型
@@ -84,7 +83,8 @@ def load(cwd=None):
         with open(p, encoding="utf-8") as f:
             user = json.load(f)
         cfg.update({k: v for k, v in user.items() if k in DEFAULTS})
-        cfg["_unknown"] = sorted(set(user) - set(DEFAULTS))
+        cfg["_old_mode"] = "mode" in user
+        cfg["_unknown"] = sorted(set(user) - set(DEFAULTS) - {"mode"})
     except FileNotFoundError:
         pass
     except ValueError as ex:
@@ -108,7 +108,7 @@ def main():
             print("已有配置:", p)
         else:
             with open(p, "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in DEFAULTS.items() if k in ("trigger_tokens", "keep_raw", "mode", "confirm_before_graft", "first_breath")},
+                json.dump({k: v for k, v in DEFAULTS.items() if k in ("trigger_tokens", "keep_raw", "confirm_before_graft", "first_breath")},
                           f, ensure_ascii=False, indent=2)
             print("写了缺省配置:", p)
         return 0

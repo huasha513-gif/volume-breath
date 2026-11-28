@@ -4,13 +4,13 @@ import glob
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
+import engine  # noqa: E402
 import vb_audit  # noqa: E402
 
 OURS = "volume-breath"
@@ -96,7 +96,7 @@ def claude_version(cfg):
         return None
 
 
-def check(cwd=None, env_mode=None):
+def check(cwd=None, env=None):
     """返回 [(级别, 文字)]; 级别: ok / info / warn / bad."""
     cfg = cfgmod.load(cwd)
     out = []
@@ -105,7 +105,7 @@ def check(cwd=None, env_mode=None):
     if cfg.get("_unknown"):
         out.append(("warn", f"配置里有不认识的键(已忽略): {cfg['_unknown']}"))
     v = claude_version(cfg)
-    out.append(("ok" if v else "warn", f"claude 版本 {v or '读不出(检查 claude_bin 配置)'}; 钩子/接回在 2.1.281 和 2.1.329 上测过"))
+    out.append(("ok" if v else "warn", f"claude 版本 {v or '读不出(检查 claude_bin 配置)'}; 钩子/接回在 2.1.281、2.1.329 和 2.1.332 上测过"))
     ac, src = auto_compact_state()
     if ac is False:
         out.append(("ok", f"CC 自己的自动压缩已关({src})"))
@@ -130,12 +130,12 @@ def check(cwd=None, env_mode=None):
                       "注入的内容会进会话文件, 被呼吸当成'送进窗里的消息'只留开头 300 字, 不会当对方的话)。"))
     else:
         out.append(("ok", "没发现别的钩子挂在 UserPromptSubmit/Stop/SessionStart/PreCompact/PostToolUse 上"))
-    mode = env_mode or ("tmux" if os.environ.get("TMUX_PANE") and shutil.which("tmux") else "manual")
-    if cfg["mode"] == "auto":
-        out.append(("info", f"接回方式: auto → 本会话 {mode}" + ("(tmux 里, 空闲时自动接回)" if mode == "tmux"
-                    else "(不在 tmux 里: 写好后在会话停下时接, 屏上提示你 /exit 再 claude --resume)")))
+    if not engine.in_tmux(env):
+        out.insert(0, ("warn", engine.NOT_IN_TMUX))
     else:
-        out.append(("info", f"接回方式: 配置写死为 {cfg['mode']}"))
+        out.append(("info", f"在 tmux 里（窗 {(env or os.environ).get('TMUX_PANE')}）: 回忆写好后窗空闲时自动接回"))
+    if cfg.get("_old_mode"):
+        out.append(("info", "配置里的 mode 已不再使用（现在只有 tmux 一种），可以删掉"))
     tt, kr = cfg["trigger_tokens"], cfg["keep_raw"]
     if tt < kr * 1.2:
         out.append(("bad", f"trigger_tokens({tt}) 不比 keep_raw({kr}) 大多少, 呼吸压不下去; 触发线至少要比保留量高两成"))

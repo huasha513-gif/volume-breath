@@ -1,9 +1,15 @@
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.4）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.5）
 
 长会话越聊越长，Claude Code 自带的自动压缩会把前面的事一把揉成一段摘要：规矩、答应过的事、对方的原话、定过的数，都可能在里面走样。
 这个插件换一种办法：**会话快满时，把最老的一段原话，用同一个模型直接写成一"卷"（五栏：规矩 / 答应的事 / 按天发生了什么 / 对方的原话 / 对方定过的数），程序逐字核对原话和数字；旧卷一字不改；然后把"回忆块"接回会话，让窗口降下来。** 一次叫一次"呼吸"。
 
-> 0.2.0：能装能跑，已在 Claude Code 2.1.281、2.1.329 和 2.1.332 上各跑通呼吸（写卷 → 接回 → 上下文下降 → 背书考）；0.2.0 新增的"呼吸前派兵查漏 / 自动建待办本"在全新空白安装的 2.1.281 上从头装起跑通过（手动模式）；0.2.3 又在真 tmux 窗里（全新空白安装、独立 tmux 套接字）走通了"窗报整理好了 → 起兵 → 兵的纸条递进窗 → 接回"，0.2.4 又在 2.1.332（提示建议开着）和 2.1.281 的真 tmux 窗里各整条走通一回，"看动静"兜底起兵走通过。查漏兵的权限收窄（只带读写类工具、`dontAsk` 加放行规则、只能改两本账）只在全新空白安装、默认权限的 2.1.281 上实测过，其他版本没测。版本变化见 `CHANGELOG.md`。限制见文末"已知坑"。
+> **必须在 tmux 里运行 Claude Code。** 不在 tmux 里，插件不会呼吸（只在开窗时和 `/volume-breath:doctor` 里说一句）。起法：
+>
+> ```bash
+> tmux new -s work    # 然后在里面运行：claude
+> ```
+
+> 0.2.0：能装能跑，已在 Claude Code 2.1.281、2.1.329 和 2.1.332 上各跑通呼吸（写卷 → 接回 → 上下文下降 → 背书考）；0.2.0 新增的"呼吸前派兵查漏 / 自动建待办本"在全新空白安装的 2.1.281 上从头装起跑通过；0.2.3 又在真 tmux 窗里（全新空白安装、独立 tmux 套接字）走通了"窗报整理好了 → 起兵 → 兵的纸条递进窗 → 接回"，0.2.4 又在 2.1.332（提示建议开着）和 2.1.281 的真 tmux 窗里各整条走通一回，"看动静"兜底起兵走通过；0.2.5 起只留 tmux 一种用法。查漏兵的权限收窄（只带读写类工具、`dontAsk` 加放行规则、只能改两本账）只在全新空白安装、默认权限的 2.1.281 上实测过，其他版本没测。版本变化见 `CHANGELOG.md`。限制见文末"已知坑"。
 
 ## 它做什么
 
@@ -33,7 +39,7 @@ claude plugin install volume-breath@volume-breath-local
 想让呼吸全自动、会话里不被别的压缩抢先，建议这样配：
 
 1. **关掉空闲自动压缩**（必做）：在 `~/.claude/settings.json` 里设 `"idleCompaction": false`。空闲压缩会在你离开时把会话压成老式摘要，绕过呼吸。
-2. **在 tmux 里开 Claude Code**：自动识别成 tmux 模式，回忆写好后由插件在窗口空闲时自动接回，你什么都不用做（手动模式要你自己 `/exit` 再 `--resume`，见下"两种接回方式"）。
+2. **在 tmux 里开 Claude Code**（必须）：回忆写好后由插件在窗口空闲时自动接回，你什么都不用做。不在 tmux 里不会呼吸。
 3. **自动压缩（autoCompactEnabled）保持开着当保险**，把 `trigger_tokens` 设在自动压缩线之前（缺省 60 万，适合 1M 窗口；200K 窗口请调到 12~15 万，见下）。
 4. **`block_auto_compact`（缺省 `false`，不改）**：它是什么——设成 `true` 后，会话里 Claude Code 自己触发的"自动压缩"会在 PreCompact 钩子里被拦下（手动 `/compact` 不拦），上下文只由呼吸来管。好处——官方自动压缩不会抢在呼吸前面把原话揉成一段摘要，回忆卷里的原话和数字不会被它先动。风险——如果写卷失败、或一直没写成，而自动压缩又被拦着，会话就会涨到上限撞墙，没有退路。所以缺省不拦；只有你盯得住呼吸、愿意担这个风险时才开。
 
@@ -45,7 +51,6 @@ claude plugin install volume-breath@volume-breath-local
 {
   "trigger_tokens": 600000,
   "keep_raw": 300000,
-  "mode": "auto",
   "confirm_before_graft": false,
   "first_breath": "from_now",
   "persona_files": ["<config>/CLAUDE.md", "<cwd>/CLAUDE.md"],
@@ -59,12 +64,11 @@ claude plugin install volume-breath@volume-breath-local
 |---|---|---|
 | `trigger_tokens` | 600000 | 最近一轮送入的 token 到这个数就呼吸（测试可用 60000） |
 | `keep_raw` | 300000 | 切点之后保留多少 token 的原话（估值） |
-| `mode` | auto | `auto`：在 tmux 里用 tmux 模式，否则手动模式；也可写死 `tmux` / `manual` |
 | `confirm_before_graft` | false | true：写好只提醒，你输入 `/volume-breath:go` 确认才接回（对方不在场时先别动的开关） |
 | `first_breath` | from_now | 用过一段时间的人中途装：`from_now` 直接开始；`ask` 先问一次 |
 | `persona_files` | 见上 | 写卷时带上的规矩/人设文件（只读，一个都没有也能写）；`<config>` `<cwd>` 会替换 |
 | `fix_rounds` | 2 | 新卷核对不过时，照原话改几回（第一卷最长，1 回常不够） |
-| `graft_settle_s` | 0 | tmux 模式：窗空闲后接回前多等几秒让窗里那一轮说完；不管填几，接回前几秒会话文件还在长就不接 |
+| `graft_settle_s` | 0 | 窗空闲后接回前多等几秒让窗里那一轮说完；不管填几，接回前几秒会话文件还在长就不接 |
 | `banned_words` | [] | 新卷里不许出现的词，出现就重写；缺省空 |
 | `todo_book` / `todo_done` | null | 可选的待办文件；没有就跳过待办核对 |
 | `book_key` | null | 可选的本子名：自动建的两本放 `<数据目录>/books/<book_key>/`；不设 = 照旧按项目目录。环境变量 `VOLUME_BREATH_BOOK_KEY` 优先。见下面"同一个目录开好几个会话" |
@@ -80,21 +84,16 @@ claude plugin install volume-breath@volume-breath-local
 - **分卷**（卷册里的五栏回忆）：把最老一段原话收成的一卷，程序逐字核过原话和数字；它是"回忆"，不是原始记录，原话还在会话文件里。
 - **模型此刻的上下文**（模型这一刻真正读到的）：接回后是"回忆块 + 保留的原话"。接回成没成、降了多少，要等接回后**下一次真请求**的用量才算数；会话文件里写了回忆块，不等于模型此刻已经读到。
 
-## 两种接回方式
+## 接回方式（只有 tmux 一种）
 
-写卷和核对都在后台自动进行，区别只在最后"让会话重新读档"：
+写卷和核对都在后台自动进行，最后"让会话重新读档"：后台等窗口空闲（连续两次确认），在输入框打 `/resume <会话id>`（先不回车），追加两行，再回车；接回成没成由钩子在下一次真请求之后按真实用量核对（不再往窗里敲 `/context`）。你什么都不用做。
 
-- **tmux 模式（自动）**：Claude Code 开在 tmux 里时，后台等窗口空闲（连续两次确认），在输入框打 `/resume <会话id>`（先不回车），追加两行，再回车；接回成没成由钩子在下一次真请求之后按真实用量核对（不再往窗里敲 `/context`）。你什么都不用做。
-- **手动模式**：不在 tmux 里（或 `mode: manual`）。回忆写好后，在会话停下的那一刻追加两行，屏上提示：
-  `请输入 /exit 退出，再运行 claude --resume <会话id> 读档`。
-  读档前新的输入会被拦下，免得把对话链岔开（读档后自动解除）。
+**不在 tmux 里**（`TMUX` 和 `TMUX_PANE` 两个环境变量都得有，拿不准就算不在）：到线也不呼吸，不往会话文件里写任何东西；开窗时和 `/volume-breath:doctor` 里会明说一句"volume-breath 只在 tmux 里运行的 Claude Code 上工作；现在不在 tmux 里，不会呼吸"，每个会话只说一次。想用，就按开头那两行重开。
 
-**怎么选**：想让呼吸全自动、不用人守着，就在 tmux 里开 Claude Code（tmux 模式）；不在 tmux 里、或想自己决定什么时候重开，用手动模式（需要你在提示出现后 `/exit` 再 `claude --resume <会话id>`）。拿不准就用 tmux 模式；`mode` 写死成 `manual` 可以强制手动。
-
-### tmux 模式在 2.1.332 上要留神的几处
+### 2.1.332 上要留神的几处
 
 - **提示建议（Prompt suggestions）**：2.1.332 起默认开着，窗空闲时输入框里会冒出一句灰色的猜测输入。**建议在 `/config` 里把 Prompt suggestions 关掉**（或在 `settings.json` 里写 `"promptSuggestionEnabled": false`）。0.2.4 起插件能认出这种灰字、不再把它当成"有人正在打字"（只有带正常颜色的字才算有人在打）；但关掉更稳，也省得一条建议占着输入框。2.1.281 默认不开，判断没变。
-- **交互窗的底子约 5 万 token**（2.1.332 实测：一句话没说就有约 5 万；`claude -p` 只有约 1.5 万）。tmux 模式的 `trigger_tokens` 要**明显高于它**，否则第一轮就触发。
+- **交互窗的底子约 5 万 token**（2.1.332 实测：一句话没说就有约 5 万；`claude -p` 只有约 1.5 万）。`trigger_tokens` 要**明显高于它**，否则第一轮就触发。
 - **模型名**：2.1.332 起 `sonnet` 直接就是 Sonnet 5.5，不用再用 `ANTHROPIC_DEFAULT_SONNET_MODEL` 去映射。
 - **读工作目录外的文件会弹四个选项的许可框**：核账兵的纸条里带着它工地里的文件路径，窗里的模型去读时 Claude Code 会弹框，四个选项是：1 "Yes, and keep allowing any reads outside the working directories"（以后工作目录外的读都放行）、2 "No, and block reads outside the working directories from now on"（以后一律拒绝）、3 "No, and ask again next time"、4 "Yes, but ask again next time"。**别选 2**——它会把工作目录外的读永久封掉，后面纸条里的路径就读不了；只想放这一回就选 4，想以后都不再被问就选 1。2.1.281 上同一个框只有三个选项（没有"Yes, but ask again next time"）。框一直没人点，接回会等到 `graft_wait_s` 为止。
 
@@ -102,7 +101,7 @@ claude plugin install volume-breath@volume-breath-local
 
 ## 呼吸前派兵查漏 + 自动建待办本
 
-回忆写好、接回之前，插件会派一个"核账兵"（后台 `claude -p`，默认订阅 Sonnet 5.5；`audit_model` 可换别的模型，**换了没测过**），把这一程对话里答应了没办完的记进待办本、办完的挪进完结本。兵的提示词是插件自带的（`words/audit_prompt.md`），最前面钉着"只许改这两本"，只认这个窗的两本和这个窗的会话文件。兵没收完不接回；收完交一张纸条（tmux 打进窗里，手动模式显示给你看）；兵没起成/超时只记一笔、交一张"没跑成"的纸条，不拦呼吸。
+回忆写好、接回之前，插件会派一个"核账兵"（后台 `claude -p`，默认订阅 Sonnet 5.5；`audit_model` 可换别的模型，**换了没测过**），把这一程对话里答应了没办完的记进待办本、办完的挪进完结本。兵的提示词是插件自带的（`words/audit_prompt.md`），最前面钉着"只许改这两本"，只认这个窗的两本和这个窗的会话文件。兵没收完不接回；收完交一张纸条（打进窗里）；兵没起成/超时只记一笔、交一张"没跑成"的纸条，不拦呼吸。
 
 **兵能看什么、能改什么（请先读这段）**：
 - **他会读这一程的会话**：为了查漏，兵要读这个窗的会话文件（里面是你和模型的对话，以及它所在项目目录里 Claude Code 默认能读的东西）。不想让模型再读一遍，就关掉（见下面"关掉"）。
@@ -111,7 +110,7 @@ claude plugin install volume-breath@volume-breath-local
 - 这是 Claude Code 权限规则在起作用，不只是提示词里的一句话；但它仍是一个会读你会话的模型，请按你自己的风险偏好决定要不要开。
 
 - **没配 `todo_book`**：第一次呼吸时在 `<数据目录>/books/<项目名_哈希>/` 建「待办.md」「完结.md」两本（已有的不动），纸条告诉窗两本在哪、用自己的就在 config.json 里改 `todo_book` / `todo_done`，并让窗**跟你说一声**。回忆一写好就起兵。
-- **配了 `todo_book`**：用你的两本，原样用，不改格式、不另建。tmux 模式下窗先整理待办，整理完在终端跑 `breath todo-done --session <会话号>`（开始呼吸时纸条里给了完整命令）报一声，插件才起兵。窗忘了报：兜底网**只看时间**——回忆写好后待办本、窗、人都安静 `todo_net_min`（缺省 5）分钟 → 提醒一次；提醒后再安静这么久还没报 → 程序替窗起兵。待办本被改、窗在忙、有人说话，都让计时重来。手动模式不走兜底网，回忆一写好就起兵。
+- **配了 `todo_book`**：用你的两本，原样用，不改格式、不另建。窗先整理待办，整理完在终端跑 `breath todo-done --session <会话号>`（开始呼吸时纸条里给了完整命令）报一声，插件才起兵。窗忘了报：兜底网**只看时间**——回忆写好后待办本、窗、人都安静 `todo_net_min`（缺省 5）分钟 → 提醒一次；提醒后再安静这么久还没报 → 程序替窗起兵。待办本被改、窗在忙、有人说话，都让计时重来。用自动建的两本时窗不知道本子在哪，没法报，不走兜底网，回忆一写好就起兵。
 - **关掉**：config.json 里 `"audit": false`——只写回忆，不起兵、不建本子（`BREATH_AUDIT=off` 环境变量同效）。
 - 相关配置：`audit_model` / `audit_model_id` / `audit_effort` / `audit_cmd`（自己指一条命令当兵）/ `audit_timeout`（缺省 3600 秒）/ `audit_root` / `audit_prompt` / `todo_net_min`。
 
@@ -153,14 +152,14 @@ VOLUME_BREATH_BOOK_KEY=backend  claude
 - `/volume-breath:go`：现在就呼吸一次；确认模式下确认接回
 - `/volume-breath:undo`：撤销最近一次接回（会话文件还没被写长时截回，卷册还原）
 
-`go`、`undo` 这两条**只给人手敲**：命令文件里写了 `disable-model-invocation: true`，窗里的模型不能自己去调它们（2.1.332 上见过模型接回成功后自己调了一次 `go`，没经过钩子，看到的是兜底说明，反过来告诉人"接回没成功"）。
+`go`、`undo`、`doctor`、`status` 这四条**只给人手敲**：命令文件里写了 `disable-model-invocation: true`，窗里的模型不能自己去调它们，兜底说明是"这个命令要你自己在输入框里敲，模型替你调看不到结果"（2.1.332 上见过模型接回成功后自己调了一次 `go`，没经过钩子，看到的是兜底说明，反过来告诉人"接回没成功"）。
 - `/volume-breath:doctor`：体检（只读）
 
 命令行（会话外）：`bin/breath status|undo|doctor|config|todo-done`。
 
 ## 体检（doctor，只读）
 
-检查：claude 版本；`autoCompactEnabled`；`idleCompaction`；settings 和其他插件里是否还挂着别的钩子（UserPromptSubmit / Stop / PreCompact 等，可能抢同一个时机）；模式怎么解析；触发线与保留量是否合理；人设文件在不在；待办本有没有。装完第一次启动会话时自动报一次。
+检查：claude 版本；`autoCompactEnabled`；`idleCompaction`；settings 和其他插件里是否还挂着别的钩子（UserPromptSubmit / Stop / PreCompact 等，可能抢同一个时机）；在不在 tmux 里；触发线与保留量是否合理；人设文件在不在；待办本有没有。装完第一次启动会话时自动报一次。
 
 ## 用过一段时间的人中途装
 
@@ -172,8 +171,7 @@ VOLUME_BREATH_BOOK_KEY=backend  claude
 
 - **空闲自动压缩必须关**（`idleCompaction: false`），见上。
 - 上游 issue **#101181**（空闲压缩相关）和 **#97229**（会话文件过大读档卡死，约 1.6GB，哨兵会提醒）。
-- 会话里的读档要重开进程（手动模式）或在 tmux 里自动输入（tmux 模式）；`claude -p` 单次调用也算一次重开。
-- 钩子超时：Stop 钩子里等待接回最多约 150 秒；写卷本身在后台进程里，不受钩子限制。
+- 会话里的读档靠在 tmux 窗里自动输入 `/resume`；不在 tmux 里不呼吸。
 - 模型版本较新而 CC 尚不认得时会打一行 "unrecognized model" 警告，无害（2.1.281 上可用 `ANTHROPIC_DEFAULT_SONNET_MODEL` 映射；2.1.332 起 `sonnet` 直接是 5.5，不用映射）。
 - 目前没有"从头重新分卷"；没有 Windows 支持（用了 `start_new_session`、tmux）。
 
@@ -199,4 +197,4 @@ docs/design.md             设计说明
 
 ## English (short)
 
-volume-breath replaces Claude Code's lossy auto-compaction with "volumes": when the context nears a configurable threshold, a background worker writes the oldest segment as a structured, program-verified volume (rules / promises / day-by-day / verbatim quotes / stated numbers) using the same model, appends a compaction boundary plus the memory block to the session file (verified, undoable), and the session re-reads it (tmux: automatic; otherwise: `/exit` then `claude --resume <id>`). Install: `claude plugin marketplace add <path>` then `claude plugin install volume-breath@volume-breath-local`. Recommended for fully automatic breathing: turn off idle compaction (`idleCompaction: false`) and run Claude Code inside tmux (tmux mode grafts automatically when the window is idle; otherwise manual mode asks you to `/exit` and `claude --resume <id>`). `block_auto_compact` (default `false`, unchanged) blocks Claude Code's own auto-compaction so only breathing manages the context; the cost is that if a volume write fails while auto-compaction is blocked, the session can run into the context limit, so it is off by default. Keep three things apart: the session transcript (your original words, untouched), the volumes (verified five-column recall), and the model's context right now (recall block plus kept raw text; a graft only counts once the next real request's usage shows it). All thresholds are in `<config dir>/volume-breath/config.json`. 0.2.x: tested on 2.1.281, 2.1.329 and 2.1.332. On 2.1.332: Prompt suggestions are on by default and put grey guess text in the input box; 0.2.4 recognises it (only normally coloured text counts as someone typing) but turning it off in `/config` is more robust; the interactive window starts at about 50k tokens of base context (`claude -p` about 15k), so keep `trigger_tokens` well above that in tmux mode; `sonnet` is Sonnet 5.5 directly, no `ANTHROPIC_DEFAULT_SONNET_MODEL` mapping needed; reading a file outside the working directories pops a four-option permission box (do not pick "No, and block reads outside the working directories from now on", it blocks the worker's hand-off note path for good); `/volume-breath:go` and `/volume-breath:undo` carry `disable-model-invocation: true` and are for hands only. Cost: the hook only looks at the file size and never calls a model, and your normal turns keep using the prompt cache. Per breath, background `claude -p` calls that spend quota are: writing the volume (once, plus a directory call; rewrites if its checks fail), the pre-graft audit worker (once; `"audit": false`), the recall quiz after the graft (once; `"quiz": false`), and retries/rewrites when something goes wrong (`fix_rounds`, `write_retries`). On our own 200-dollar plan we have not noticed a clear change in quota; that is our experience, not a guarantee — actual usage depends on your model, plan and conversation length, so go by your own usage. The audit worker defaults to Sonnet 5.5 and can be swapped for Haiku (quality: test it yourself). The audit worker reads the session transcript and can only edit the two to-do books: it runs with Read/Grep/Glob/Edit/Write only (no Bash, no `bypassPermissions`), under `--permission-mode dontAsk` with path-scoped allow rules, so any other write is simply denied without a prompt. It runs with its own work directory as cwd (so the project's `.claude/settings*.json` allow rules and `.mcp.json` do not apply) and with `--strict-mcp-config` plus an empty MCP config, so no MCP server is started for it. If no to-do book is configured, two are auto-created; `"audit": false` turns the worker and the auto books off. Several sessions in one directory (0.2.1): by default they share one pair of books (keyed by project directory); to give each session its own pair, set a different `VOLUME_BREATH_BOOK_KEY` per session (or `book_key` in config.json, or separate `VOLUME_BREATH_CONFIG` / `VOLUME_BREATH_HOME`) - the books then live in `<data dir>/books/<key>/`. When sessions do share a pair, the plugin takes a file lock (`flock`, lock file next to the to-do book) before starting the audit worker: if another session's worker is editing those books it waits and retries on the next tick, and the lock is released when the worker hands back, fails or times out (or the process dies), so two workers never edit the same books at once. The lock does not cover you or other programs editing the books by hand. MIT licensed (see `LICENSE`). See CHANGELOG.md.
+volume-breath replaces Claude Code's lossy auto-compaction with "volumes": when the context nears a configurable threshold, a background worker writes the oldest segment as a structured, program-verified volume (rules / promises / day-by-day / verbatim quotes / stated numbers) using the same model, appends a compaction boundary plus the memory block to the session file (verified, undoable), and the session re-reads it automatically. **Claude Code must run inside tmux** (`tmux new -s work`, then `claude`); outside tmux the plugin does not breathe (it says so once per session at start-up and in `/volume-breath:doctor`, and writes nothing). Install: `claude plugin marketplace add <path>` then `claude plugin install volume-breath@volume-breath-local`. Recommended for fully automatic breathing: turn off idle compaction (`idleCompaction: false`) and run Claude Code inside tmux (required; the graft happens automatically when the window is idle). `block_auto_compact` (default `false`, unchanged) blocks Claude Code's own auto-compaction so only breathing manages the context; the cost is that if a volume write fails while auto-compaction is blocked, the session can run into the context limit, so it is off by default. Keep three things apart: the session transcript (your original words, untouched), the volumes (verified five-column recall), and the model's context right now (recall block plus kept raw text; a graft only counts once the next real request's usage shows it). All thresholds are in `<config dir>/volume-breath/config.json`. 0.2.x: tested on 2.1.281, 2.1.329 and 2.1.332; 0.2.5 removed the manual (non-tmux) mode. On 2.1.332: Prompt suggestions are on by default and put grey guess text in the input box; 0.2.4 recognises it (only normally coloured text counts as someone typing) but turning it off in `/config` is more robust; the interactive window starts at about 50k tokens of base context (`claude -p` about 15k), so keep `trigger_tokens` well above that; `sonnet` is Sonnet 5.5 directly, no `ANTHROPIC_DEFAULT_SONNET_MODEL` mapping needed; reading a file outside the working directories pops a four-option permission box (do not pick "No, and block reads outside the working directories from now on", it blocks the worker's hand-off note path for good); all four slash commands (`go`, `undo`, `doctor`, `status`) carry `disable-model-invocation: true` and are for hands only. Cost: the hook only looks at the file size and never calls a model, and your normal turns keep using the prompt cache. Per breath, background `claude -p` calls that spend quota are: writing the volume (once, plus a directory call; rewrites if its checks fail), the pre-graft audit worker (once; `"audit": false`), the recall quiz after the graft (once; `"quiz": false`), and retries/rewrites when something goes wrong (`fix_rounds`, `write_retries`). On our own 200-dollar plan we have not noticed a clear change in quota; that is our experience, not a guarantee — actual usage depends on your model, plan and conversation length, so go by your own usage. The audit worker defaults to Sonnet 5.5 and can be swapped for Haiku (quality: test it yourself). The audit worker reads the session transcript and can only edit the two to-do books: it runs with Read/Grep/Glob/Edit/Write only (no Bash, no `bypassPermissions`), under `--permission-mode dontAsk` with path-scoped allow rules, so any other write is simply denied without a prompt. It runs with its own work directory as cwd (so the project's `.claude/settings*.json` allow rules and `.mcp.json` do not apply) and with `--strict-mcp-config` plus an empty MCP config, so no MCP server is started for it. If no to-do book is configured, two are auto-created; `"audit": false` turns the worker and the auto books off. Several sessions in one directory (0.2.1): by default they share one pair of books (keyed by project directory); to give each session its own pair, set a different `VOLUME_BREATH_BOOK_KEY` per session (or `book_key` in config.json, or separate `VOLUME_BREATH_CONFIG` / `VOLUME_BREATH_HOME`) - the books then live in `<data dir>/books/<key>/`. When sessions do share a pair, the plugin takes a file lock (`flock`, lock file next to the to-do book) before starting the audit worker: if another session's worker is editing those books it waits and retries on the next tick, and the lock is released when the worker hands back, fails or times out (or the process dies), so two workers never edit the same books at once. The lock does not cover you or other programs editing the books by hand. MIT licensed (see `LICENSE`). See CHANGELOG.md.

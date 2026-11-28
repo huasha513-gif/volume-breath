@@ -27,12 +27,9 @@
 
 追加前核对备份 sha 和前缀 sha；用 O_APPEND；追加后整份用 CC 自己的链解析方式重新解析，链必须是"分界线 + 回忆块 + 保留名单"，不对就截回。撤销 = 会话文件大小还等于追加后大小时截回 + 卷册还原。
 
-重新读档两种：
+重新读档只有 tmux 一种（0.2.5 起拿掉了手动模式）：后台工作进程看窗格空闲（连续两次）→ 输入框打 `/resume <id>`（不回车）→ 追加 → 回车；成没成由钩子在下一次真请求之后按真用量核（`graft_check`），不再往窗里敲 `/context`。不在 tmux 里（`TMUX`、`TMUX_PANE` 缺一个，或找不到 tmux）钩子什么都不做，只在开窗和 doctor 里说一句。
 
-- **tmux 模式**：后台工作进程看窗格空闲（连续两次）→ 输入框打 `/resume <id>`（不回车）→ 追加 → 回车；成没成由钩子在下一次真请求之后按真用量核（`graft_check`），不再往窗里敲 `/context`。
-- **手动模式**：工作进程写好卷后等 `go` 标记；Stop 钩子（或确认模式下的 `/volume-breath:go`）置标记；工作进程追加后，钩子提示"/exit 后 claude --resume <id>"。读档前 UserPromptSubmit 钩子拦新输入（phase=grafted），读档（SessionStart source=resume/startup）后解除。
-
-状态放 `<数据目录>/state/<session_id>.json`（阶段：starting / writing / ready / grafting / grafted / done / failed / asking）。
+状态放 `<数据目录>/state/<session_id>.json`（阶段：starting / writing / ready / grafting / done / failed / asking）。
 
 ## 为什么是"哨兵 + 后台工作进程"
 
@@ -49,8 +46,7 @@
 ## v0 没做
 
 - "整个会话从头重新分卷"（只做从现在起，旧式摘要原样收成第 1 卷）。
-- 钩子里读不到"我是不是正处在交互式界面"，所以 `auto` 模式只看 `TMUX_PANE`。
-- 手动模式下的拦输入依赖 UserPromptSubmit 的 `decision:"block"`。
+- 钩子里读不到"我是不是正处在交互式界面"，所以只看 `TMUX` 和 `TMUX_PANE` 两个环境变量（都在才算在 tmux 里）。
 
 ## 合一以后的分层（2026-11）
 

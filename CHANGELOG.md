@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.5
+
+Removed the manual (non-tmux) mode; tmux is the only mode.
+- Claude Code must run inside tmux. Outside tmux (`TMUX` or `TMUX_PANE` missing, or no `tmux` binary — when unsure, counts as outside) the plugin does not breathe even at the threshold, writes no state and touches no session file; the SessionStart hook and `/volume-breath:doctor` say once ("volume-breath 只在 tmux 里运行的 Claude Code 上工作；现在不在 tmux 里，不会呼吸") — once per session at start-up, every time in doctor.
+- Removed: the `mode` config key (an old `mode` in config.json is ignored and doctor mentions it), the `--mode` engine flag, the Stop-hook graft, the UserPromptSubmit input guard before re-reading, the manual confirm of `/volume-breath:go`, the `grafted` phase, the `--resume` prompt.
+- `/volume-breath:doctor` and `/volume-breath:status` now carry `disable-model-invocation: true` like `go` / `undo`; the fallback text of all four is "这个命令要你自己在输入框里敲，模型替你调看不到结果…".
+- README: only the tmux usage (how to start it at the top), manual-mode and `--resume` sections removed; English section synced.
+
 ## 0.2.4
 
 Found on Claude Code 2.1.332 (real tmux window)

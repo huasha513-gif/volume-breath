@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """volume-breath 引擎: 一次呼吸的完整流程(写卷 → 核对 → 归档 → 拼块 → 接回 → 背书考), 状态落在 state/<会话号>.json.
 
-接回有两种方式:
-  tmux  : 会话跑在 tmux 里. 窗空闲时自动: 在输入框打 /resume <会话号>(不回车) → 追加两行 → 回车重新读档; 成没成由钩子在下一次真请求后按真用量核(不再往窗里敲 /context).
-  manual: 不在 tmux 里. 本进程写好卷后等 Stop 钩子(会话刚停下、正等你输入)来喊一声, 追加两行, 屏上提示你
-          "/exit 退出, 再 claude --resume <会话号>"; 在你重新读档前, UserPromptSubmit 钩子把新的输入拦下(免得把链接岔).
-用法: engine.py run --session SID --path TRANSCRIPT --cwd CWD [--mode tmux|manual] [--pane %N]
+只在 tmux 里的 Claude Code 上工作. 接回: 窗空闲时自动在输入框打 /resume <会话号>(不回车) → 追加两行 → 回车重新读档;
+成没成由钩子在下一次真请求后按真用量核(不再往窗里敲 /context).
+用法: engine.py run --session SID --path TRANSCRIPT --cwd CWD --pane %N
       engine.py undo --session SID | status --session SID"""
 import argparse
 import datetime
@@ -26,19 +24,20 @@ from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE
 
 
 # ───────────────────────── 状态文件 ─────────────────────────
-def state_dir():
+def state_dir(create=True):
     d = os.path.join(cfgmod.data_dir(), "state")
-    os.makedirs(d, exist_ok=True)
+    if create:
+        os.makedirs(d, exist_ok=True)
     return d
 
 
-def state_path(sid):
-    return os.path.join(state_dir(), sid + ".json")
+def state_path(sid, create=True):
+    return os.path.join(state_dir(create), sid + ".json")
 
 
 def read_state(sid):
     try:
-        with open(state_path(sid), encoding="utf-8") as f:
+        with open(state_path(sid, create=False), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -63,12 +62,13 @@ def pid_alive(pid):
         return False
 
 
-def resolve_mode(cfg, env=None):
+NOT_IN_TMUX = "volume-breath 只在 tmux 里运行的 Claude Code 上工作；现在不在 tmux 里，不会呼吸。（开法：tmux new -s work，再在里面运行 claude）"
+
+
+def in_tmux(env=None):
+    """TMUX 和 TMUX_PANE 都在、tmux 命令也找得到才算在 tmux 里; 拿不准就算不在."""
     env = env if env is not None else os.environ
-    m = cfg.get("mode") or "auto"
-    if m in ("tmux", "manual"):
-        return m
-    return "tmux" if env.get("TMUX_PANE") and shutil.which("tmux") else "manual"
+    return bool(env.get("TMUX") and env.get("TMUX_PANE") and shutil.which("tmux"))
 
 
 def make_args(cfg, sid, path, cwd):
@@ -98,9 +98,9 @@ def apply_core_config(cfg):
 
 # ───────────────────────── 引擎 ─────────────────────────
 class Engine(Run):
-    def __init__(self, args, cfg, mode, pane):
+    def __init__(self, args, cfg, pane):
         super().__init__(args)
-        self.cfg, self.mode, self.pane = cfg, mode, pane
+        self.cfg, self.pane = cfg, pane
         self.grafted_info = None
         self.auditor = None
 
@@ -111,9 +111,9 @@ class Engine(Run):
     def run(self):
         a = self.args
         try:
-            self.st(phase="writing", pid=os.getpid(), run_dir=self.dir, mode=self.mode, pane=self.pane, path=self.path,
+            self.st(phase="writing", pid=os.getpid(), run_dir=self.dir, pane=self.pane, path=self.path,
                     started=time.time(), go=False, error=None, vol_dir=self.vols.dir)
-            self.log(f"开始呼吸 sid={self.sid} 模式={self.mode} 触发={self.cfg['trigger_tokens']} 保留原话={a.keep_raw} 摘要词={a.words}")
+            self.log(f"开始呼吸 sid={self.sid} 触发={self.cfg['trigger_tokens']} 保留原话={a.keep_raw} 摘要词={a.words}")
             self.backup()
             self.plan()
             self.start_write()
@@ -125,7 +125,7 @@ class Engine(Run):
             self.assemble_block()
             self.st(phase="ready", vol=self.new_vol, vol_chars=self.fork["chars"], block_chars=len(self.block),
                     block_info=self.block_info, ready_at=time.time(), notified_ready=False)
-            self.log(f"回忆写好了(卷 {self.new_vol}), 等接回时机(模式 {self.mode}, 需要确认={self.cfg['confirm_before_graft']})")
+            self.log(f"回忆写好了(卷 {self.new_vol}), 等接回时机(需要确认={self.cfg['confirm_before_graft']})")
             self.audit_begin()
             self.wait_and_graft()
             self.after_graft()
@@ -150,7 +150,7 @@ class Engine(Run):
     # —— 呼吸前派兵查漏 ——
     def say(self, text):
         """把一张纸条打进窗的输入框并回车; 窗忙/框里有草稿就不打, 返回 False(调用方隔一会儿再试)."""
-        if self.mode != "tmux" or not self.pane:
+        if not self.pane:
             return False
         ok, _ = idle_clean(self.pane)
         if not ok:
@@ -176,12 +176,12 @@ class Engine(Run):
         elif not books["exists"]:
             self.log(f"配置的待办本不在: {books['todo']}, 这回不派兵")
             return
-        direct = books["auto"] or self.mode != "tmux"
+        direct = books["auto"]
         st = read_state(self.sid)
         self.auditor = vb_audit.Auditor(
             sid=self.sid, cfg=self.cfg, cwd=self.args.cwd, session_file=self.path, books=books, started_at=st.get("started"),
-            ready_at=st.get("ready_at"), direct=direct, say=self.say if self.mode == "tmux" else None,
-            busy=(lambda: pane_state(self.pane)["busy"]) if self.mode == "tmux" and self.pane else None, log=self.log,
+            ready_at=st.get("ready_at"), direct=direct, say=self.say,
+            busy=(lambda: pane_state(self.pane)["busy"]) if self.pane else None, log=self.log,
             since_iso=(self.vols.meta or {}).get("time"))
         if books.get("created"):
             self.auditor.note("todo_auto", todo=books["todo"], done=books["done"])
@@ -228,42 +228,27 @@ class Engine(Run):
 
     def wait_and_graft(self):
         deadline = time.time() + float(self.cfg["graft_wait_s"])
-        if self.mode == "tmux":
-            streak = 0
-            while time.time() < deadline:
-                if self.audit_hold():
-                    streak = 0
-                    time.sleep(2)
-                    continue
-                if not self.confirmed():
-                    time.sleep(3)
-                    continue
-                if self.window_compacted():
-                    raise Stop("写卷期间窗自己压过一次(出现了新的分界线), 这回不接")
-                ok, s = idle_clean(self.pane)
-                streak = streak + 1 if ok else 0
-                if streak >= 2:
-                    if self.settled():
-                        break
-                    streak = 0
-                time.sleep(1.5)
-            else:
-                raise Stop("等了很久窗都没有空闲(或没有确认), 这回不接")
-            self.graft(tmux_mode=True)
-        else:
-            while time.time() < deadline:
-                hold = self.audit_hold()
-                s = read_state(self.sid)
-                if hold and s.get("go"):
-                    self.st(go=False)           # 兵没收完时的"可以接了"不算数, 兵收完后等下一次会话停下再来
-                elif s.get("go"):
-                    break
-                time.sleep(1)
-            else:
-                raise Stop("等了很久没有等到接回的时机(会话没有停下来过), 这回不接")
+        streak = 0
+        while time.time() < deadline:
+            if self.audit_hold():
+                streak = 0
+                time.sleep(2)
+                continue
+            if not self.confirmed():
+                time.sleep(3)
+                continue
             if self.window_compacted():
                 raise Stop("写卷期间窗自己压过一次(出现了新的分界线), 这回不接")
-            self.graft(tmux_mode=False)
+            ok, s = idle_clean(self.pane)
+            streak = streak + 1 if ok else 0
+            if streak >= 2:
+                if self.settled():
+                    break
+                streak = 0
+            time.sleep(1.5)
+        else:
+            raise Stop("等了很久窗都没有空闲(或没有确认), 这回不接")
+        self.graft()
 
     # —— 接回 ——
     def wait_resumed(self, size_after):
@@ -309,7 +294,7 @@ class Engine(Run):
             tmux("send-keys", "-t", self.pane, "C-u")
             raise Stop(f"输入框里不是刚打的 {cmd!r} 而是 {s['draft'][:60]!r}, 没按回车")
 
-    def graft(self, tmux_mode):
+    def graft(self):
         self.st(phase="grafting")
         blob, info, preserved = self.prepare_graft()
         self.log(f"保留名单: {info}")
@@ -318,11 +303,9 @@ class Engine(Run):
         if not pre_ok:
             raise Stop(f"追加前核对没过: {why}; 会话文件没动")
         self.log(f"追加前核对过了: 开头 {self.result['backup_size']} 字节跟备份 sha 对上, 整份 {size_before} 字节")
-        if tmux_mode:
-            self.type_cmd(f"/resume {self.sid}")
+        self.type_cmd(f"/resume {self.sid}")
         if os.path.getsize(self.path) != size_before:
-            if tmux_mode:
-                tmux("send-keys", "-t", self.pane, "C-u")
+            tmux("send-keys", "-t", self.pane, "C-u")
             raise Stop("核对完到追加之间会话文件又长了, 这回不接; 会话文件没动")
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND)
         try:
@@ -334,8 +317,7 @@ class Engine(Run):
         self.log(f"追加两行 {n} 字节 ({size_before} → {size_after})")
         bad = self.verify_graft(info, preserved, size_after)
         if bad:
-            if tmux_mode:
-                tmux("send-keys", "-t", self.pane, "C-u")
+            tmux("send-keys", "-t", self.pane, "C-u")
             restored = self.undo_append(size_before, size_after, pre_sha)
             raise Stop("接回后整份解析没过(" + "；".join(bad) + ")；"
                        + ("已删掉刚追加的两行, 会话文件恢复原样" if restored else "没能恢复, 别重启这个窗, 等人来看"))
@@ -359,14 +341,12 @@ class Engine(Run):
         except Exception as ex:
             self.log(f"卷册落盘出错 {type(ex).__name__}: {ex}(会话已接上, 下回呼吸会因对不上而停, 暂存在 {self.dir}/staging)")
         info.update(size_before=size_before, size_after_append=size_after, append_bytes=n, pre_sha=pre_sha)
-        real = None
-        if tmux_mode:
-            tmux("send-keys", "-t", self.pane, "Enter")
-            dt, grew = self.wait_resumed(size_after)
-            self.resumed = True
-            # 不往窗里敲 /context 量用量: 它的输出(带终端颜色码, 一份上万 token)会落进会话、留在保留段里白占地方.
-            # 成没成改由钩子在下一次真请求之后按真用量核(hook.verify_graft → vb_flow.graft_verdict).
-            self.log(f"/resume 读完 {dt:.1f}s (文件有新记录={grew}); 用量等下一次真请求来核")
+        tmux("send-keys", "-t", self.pane, "Enter")
+        dt, grew = self.wait_resumed(size_after)
+        self.resumed = True
+        # 不往窗里敲 /context 量用量: 它的输出(带终端颜色码, 一份上万 token)会落进会话、留在保留段里白占地方.
+        # 成没成改由钩子在下一次真请求之后按真用量核(hook.verify_graft → vb_flow.graft_verdict).
+        self.log(f"/resume 读完 {dt:.1f}s (文件有新记录={grew}); 用量等下一次真请求来核")
         nv = next(e for e in self.entries if e["vol"] == self.new_vol)
         verify = {"pre": info["pre_tokens"], "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
                   "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False}
@@ -378,10 +358,8 @@ class Engine(Run):
                + (f"、归档 {len(bi['archived'])} 卷 {bi['archived']}" if bi["archived"] else "")
                + f"，这回新写卷 {self.new_vol}（{self.fork['chars']} 字）；留下从「{self.p['head_text']}」起的原话"
                + f"；上下文接回前约 {(info['pre_tokens'] or 0) / 10000:.1f} 万，降了多少等下一次请求按真用量核。")
-        if not tmux_mode:
-            msg += f"现在请输入 /exit 退出，再运行 claude --resume {self.sid} 读档（读档前新的输入会被拦下，免得把链接岔）。"
-        self.st(phase="grafted" if not tmux_mode else "done", message=msg, grafted_at=time.time(), graft=info,
-                resumed=tmux_mode, shown=False, quiz=None, quiz_shown=False, verify=verify)
+        self.st(phase="done", message=msg, grafted_at=time.time(), graft=info,
+                resumed=True, shown=False, quiz=None, quiz_shown=False, verify=verify)
 
     # —— 接回后: 背书考 ——
     def after_graft(self):
@@ -413,6 +391,9 @@ class Engine(Run):
 
 # ───────────────────────── 命令 ─────────────────────────
 def cmd_run(ns):
+    if not ns.pane or not in_tmux():
+        print(NOT_IN_TMUX)
+        return 1
     cfg = cfgmod.load(ns.cwd)
     if cfg.get("audit", True) and not cfg.get("todo_book"):
         b = vb_audit.books_for(cfg, ns.cwd)
@@ -420,8 +401,7 @@ def cmd_run(ns):
             cfg["todo_book"], cfg["todo_done"] = b["todo"], b["done"] if os.path.isfile(b["done"]) else None
     apply_core_config(cfg)
     args = make_args(cfg, ns.session, ns.path, ns.cwd or "")
-    mode = ns.mode or resolve_mode(cfg)
-    eng = Engine(args, cfg, mode, ns.pane)
+    eng = Engine(args, cfg, ns.pane)
     return eng.run()
 
 
@@ -470,7 +450,6 @@ def main(argv=None):
     r.add_argument("--session", required=True)
     r.add_argument("--path", required=True)
     r.add_argument("--cwd", default="")
-    r.add_argument("--mode", choices=("tmux", "manual"))
     r.add_argument("--pane")
     for n in ("undo", "status", "todo-done"):
         s = sub.add_parser(n)

@@ -222,7 +222,7 @@ class Sync1124(unittest.TestCase):
     def test_start_message_waits_for_explicit_go_when_confirming(self):
         import hook
         cfg = {"trigger_tokens": 600000, "confirm_before_graft": True}
-        m = hook.start_message(700000, cfg, "tmux")
+        m = hook.start_message(700000, cfg)
         self.assertIn("/volume-breath:go", m)
         self.assertIn("才接回", m)
         self.assertNotIn("自动接回", m)
@@ -230,8 +230,7 @@ class Sync1124(unittest.TestCase):
     def test_start_message_auto_when_not_confirming(self):
         import hook
         cfg = {"trigger_tokens": 600000, "confirm_before_graft": False}
-        self.assertIn("自动接回", hook.start_message(700000, cfg, "tmux"))
-        self.assertIn("--resume", hook.start_message(700000, cfg, "manual"))
+        self.assertIn("自动接回", hook.start_message(700000, cfg))
 
     # 6. 禁词表走配置, 缺省空
     def test_banned_words_default_empty_and_configurable(self):

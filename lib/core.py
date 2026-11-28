@@ -3,7 +3,7 @@
 
 一次呼吸 = 备份会话文件 → 选切点 → 用同一个模型直调写"新的一卷"(五栏, 程序逐字核原话) → 看要不要归档最老的卷
 → 拼回忆块 → 往会话文件末尾追加两行(compact_boundary + 回忆块) → 重新读档. 旧卷一字不改.
-接回(重新读档)有两种方式, 见 engine.py: tmux 自动 / 手动(屏上提示).
+接回(重新读档)只有 tmux 自动一种, 见 engine.py.
 """
 import argparse
 import datetime
