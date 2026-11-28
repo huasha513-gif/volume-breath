@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+Found on Claude Code 2.1.332 (real tmux window)
+- tmux mode: the "window idle / someone is typing" check no longer treats Prompt-suggestion ghost text as typing. 2.1.332 draws a suggestion as the cursor cell (reverse video) over its first character followed by dim text, e.g. `ESC[7m好ESC[0;2m...`; the old check dropped only the dim part, so the one reversed character looked like a typed draft and the graft waited for minutes. Now a reverse-video cell sitting directly on dim text is dropped too; text in a normal colour still counts as typing, and the 2.1.281 rendering (whole suggestion dim) is judged as before. Tests: `tests/test_pane.py` with real styled input-box screens captured from 2.1.281 and 2.1.332 (ghost suggestion / typed text / empty box).
+- `/volume-breath:go` and `/volume-breath:undo` carry `disable-model-invocation: true`, so the model cannot call them itself (on 2.1.332 the model once invoked `go` by itself after a successful graft and reported the graft as failed).
+
+Docs
+- README: tested versions now include 2.1.332; tmux section notes for 2.1.332 (turn Prompt suggestions off in `/config`, interactive base context about 50k tokens so `trigger_tokens` must be well above it, `sonnet` is 5.5 directly, the four-option permission box when reading outside the working directories and which to pick); `go`/`undo` are for hands only; English paragraph updated.
+
 ## 0.2.3
 
 Security

@@ -2391,18 +2391,33 @@ def _arg(argv, *names):
 
 
 def _visible(line):
-    """去掉 ANSI, 只留不是暗色(SGR 2)的字 —— 灰色预测幽灵稿不算."""
-    out, dim, pos = [], False, 0
+    """去掉 ANSI, 只留真有人打的字: 暗色(SGR 2)的字不算(灰色提示建议); 反色(SGR 7)的那一格是光标, 它要是正叠在暗色字的头一个字上
+    (332 起提示建议是 光标格叠头一个字 + 后面暗色, 如 ESC[7m好ESC[0;2m...)也不算. 281 的建议整段暗色、没有这个反色头字, 判断不变."""
+    segs, dim, rev, pos = [], False, False, 0
     for m in SGR_RE.finditer(line):
-        out.append("" if dim else ANSI_RE.sub("", line[pos:m.start()]))
+        segs.append([ANSI_RE.sub("", line[pos:m.start()]), dim, rev])
         ps = [p for p in re.split("[;:]", m.group(1)) if p != ""] or ["0"]
         for p in ps:
-            if p in ("0", "22"):
+            if p == "0":
+                dim = rev = False
+            elif p == "22":
                 dim = False
             elif p == "2":
                 dim = True
+            elif p == "7":
+                rev = True
+            elif p == "27":
+                rev = False
         pos = m.end()
-    out.append("" if dim else ANSI_RE.sub("", line[pos:]))
+    segs.append([ANSI_RE.sub("", line[pos:]), dim, rev])
+    segs = [g for g in segs if g[0]]
+    out = []
+    for i, (text, d, r) in enumerate(segs):
+        if d:
+            continue
+        if r and len(text) == 1 and not text.isspace() and i + 1 < len(segs) and segs[i + 1][1]:
+            continue   # 只认实测过的形态: 光标格只占一个字、紧跟暗色建议; 多字反色或认不准的一律当人打的草稿留着
+        out.append(text)
     return "".join(out)
 
 

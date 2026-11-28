@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: 撤销最近一次接回(接回后没再写过东西时)
 ---
 这条命令由 volume-breath 的 UserPromptSubmit 钩子直接办理(不经过你)。

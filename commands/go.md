@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: 现在就呼吸一次 / 回忆写好后确认接回
 ---
 这条命令由 volume-breath 的 UserPromptSubmit 钩子直接办理(不经过你)。
