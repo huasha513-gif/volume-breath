@@ -29,7 +29,7 @@
 
 重新读档两种：
 
-- **tmux 模式**：后台工作进程看窗格空闲（连续两次）→ 输入框打 `/resume <id>`（不回车）→ 追加 → 回车 → `/context` 看用量降了。
+- **tmux 模式**：后台工作进程看窗格空闲（连续两次）→ 输入框打 `/resume <id>`（不回车）→ 追加 → 回车；成没成由钩子在下一次真请求之后按真用量核（`graft_check`），不再往窗里敲 `/context`。
 - **手动模式**：工作进程写好卷后等 `go` 标记；Stop 钩子（或确认模式下的 `/volume-breath:go`）置标记；工作进程追加后，钩子提示"/exit 后 claude --resume <id>"。读档前 UserPromptSubmit 钩子拦新输入（phase=grafted），读档（SessionStart source=resume/startup）后解除。
 
 状态放 `<数据目录>/state/<session_id>.json`（阶段：starting / writing / ready / grafting / grafted / done / failed / asking）。

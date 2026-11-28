@@ -134,10 +134,12 @@ def ensure_auto_books(cwd, cfg=None):
     os.makedirs(os.path.dirname(t), exist_ok=True)
     made = False
     for p, head in ((t, TODO_HEAD), (d, DONE_HEAD)):
-        if not os.path.exists(p):
-            with open(p, "w", encoding="utf-8") as f:
+        try:
+            with open(p, "x", encoding="utf-8") as f:   # 排他新建: 两个会话同时第一次建, 后到的不会把先建的冲掉
                 f.write(head)
             made = True
+        except FileExistsError:
+            pass
     return made
 
 
@@ -370,11 +372,15 @@ class Auditor:
         root = cfg.get("audit_root") or os.path.join(cfgmod.data_dir(), "audit")
         now = datetime.datetime.now()
         base = os.path.join(root, f"{project_key(self.cwd)}_{now:%Y%m%d_%H%M%S}")
+        os.makedirs(root, exist_ok=True)
         wd, k = base, 1
-        while os.path.exists(wd):
-            k += 1
-            wd = f"{base}_{k}"
-        os.makedirs(wd)
+        while True:
+            try:
+                os.mkdir(wd)   # 原子建目录: 两个兵同一秒起, 后到的拿下一个号, 不撞同一个工地
+                break
+            except FileExistsError:
+                k += 1
+                wd = f"{base}_{k}"
         for src, nm in ((self.books["todo"], "待办_before.md"), (self.books.get("done"), "完结_before.md")):
             if src and os.path.isfile(src):
                 with open(src, "rb") as f, open(os.path.join(wd, nm), "wb") as g:

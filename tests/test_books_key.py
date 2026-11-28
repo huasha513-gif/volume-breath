@@ -439,3 +439,17 @@ class Lock(KeyBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreateRaces(KeyBase):
+    def test_auto_books_never_overwrite_an_existing_book(self):
+        c = self.cfg()
+        t, d = A.auto_paths(self.cwd, c)
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        with open(t, "w", encoding="utf-8") as f:
+            f.write("already here\n")
+        A.ensure_auto_books(self.cwd, c)
+        with open(t, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "already here\n")
+        self.assertTrue(os.path.isfile(d))
+        self.assertFalse(A.ensure_auto_books(self.cwd, c))

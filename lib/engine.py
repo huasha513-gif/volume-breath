@@ -2,7 +2,7 @@
 """volume-breath 引擎: 一次呼吸的完整流程(写卷 → 核对 → 归档 → 拼块 → 接回 → 背书考), 状态落在 state/<会话号>.json.
 
 接回有两种方式:
-  tmux  : 会话跑在 tmux 里. 窗空闲时自动: 在输入框打 /resume <会话号>(不回车) → 追加两行 → 回车重新读档 → /context 核降了没有.
+  tmux  : 会话跑在 tmux 里. 窗空闲时自动: 在输入框打 /resume <会话号>(不回车) → 追加两行 → 回车重新读档; 成没成由钩子在下一次真请求后按真用量核(不再往窗里敲 /context).
   manual: 不在 tmux 里. 本进程写好卷后等 Stop 钩子(会话刚停下、正等你输入)来喊一声, 追加两行, 屏上提示你
           "/exit 退出, 再 claude --resume <会话号>"; 在你重新读档前, UserPromptSubmit 钩子把新的输入拦下(免得把链接岔).
 用法: engine.py run --session SID --path TRANSCRIPT --cwd CWD [--mode tmux|manual] [--pane %N]

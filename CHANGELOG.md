@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Docs: README, docs/design.md and the engine header no longer say the plugin types `/context` after grafting; whether a graft worked is checked by the hook on the next real request.
+- Auto-created books are created exclusively (`open(..., "x")`), so two sessions creating them at the same moment cannot truncate each other.
+- The audit worker's work directory is created atomically (`os.mkdir` with a retry on the next number), so two workers started in the same second never share one.
+
 ## 0.2.1
 
 Several sessions in one directory (default behaviour unchanged)
