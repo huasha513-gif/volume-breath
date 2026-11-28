@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""只读会话文件的两件事: 最近一轮实际用量; 对方在会话里说没说话(不算钩子/呼吸递进来的纸条)."""
+import datetime
+import json
+import os
+
+NOTE_PREFIXES = ("【呼吸·", "【系统·")
+
+
+def last_usage(path):
+    """会话文件尾部最近一轮实际送入的 token 数; 之后又有分界线(压过了, 还没新用量) 或读不到 → None."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    for window in (300_000, 4_000_000, 40_000_000):
+        with open(path, "rb") as f:
+            start = max(0, size - window)
+            f.seek(start)
+            data = f.read()
+        lines = data.split(b"\n")
+        if start > 0:
+            lines = lines[1:]
+        for raw in reversed(lines):
+            if b'"compact_boundary"' in raw:
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                if d.get("subtype") == "compact_boundary" and not d.get("isSidechain"):
+                    return None
+            if b'"usage"' not in raw or b'"assistant"' not in raw:
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            m = d.get("message") or {}
+            if d.get("type") != "assistant" or d.get("isSidechain") or str(m.get("model") or "<").startswith("<"):
+                continue
+            us = m.get("usage") or {}
+            tot = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
+            if tot > 0:
+                return tot
+        if start == 0:
+            break
+    return None
+
+
+def human_text(d):
+    """一条会话记录如果是真人敲的话, 返回正文; 工具结果、钩子/命令/系统提醒、呼吸和核账兵递进来的纸条都返回 None."""
+    if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
+        return None
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+            return None
+        c = "".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(c, str):
+        return None
+    t = c.strip()
+    if not t or t.startswith(NOTE_PREFIXES):
+        return None
+    if t.startswith("<") and any(t.startswith(x) for x in ("<command-", "<local-command", "<system-reminder", "<task-notification", "<bash-")):
+        return None
+    return t
+
+
+def _ts(d):
+    try:
+        return datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+class HumanWatch:
+    """从某个字节位置往后盯会话文件, 记下每一条真人输入的时刻; spoke_since(t) = t 以后有没有对方的话."""
+
+    def __init__(self, path, offset=None):
+        self.path = path
+        try:
+            self.off = os.path.getsize(path) if offset is None else offset
+        except OSError:
+            self.off = 0
+        self.times = []
+
+    def poll(self):
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.off)
+                data = f.read()
+        except OSError:
+            return
+        end = data.rfind(b"\n")
+        if end < 0:
+            return
+        self.off += end + 1
+        for raw in data[:end + 1].splitlines():
+            if b'"user"' not in raw:
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            if human_text(d) is not None:
+                t = _ts(d)
+                if t is not None:
+                    self.times.append(t)
+
+    def spoke_since(self, t):
+        self.poll()
+        return any(x >= t for x in self.times)

@@ -209,28 +209,22 @@ class Sync1124(unittest.TestCase):
         self._patch(engine, idle=False)
         self.assertFalse(e.settled())
 
-    def test_settle_wait_comes_first_and_default_is_zero(self):
+    def test_settle_wait_comes_first_and_default_is_25(self):
         import config
-        self.assertEqual(config.load()["graft_settle_s"], 0)
+        self.assertEqual(config.load()["graft_settle_s"], 25)
         engine, e, _ = self._engine(settle=25)
         sleeps = self._patch(engine)
         self.assertTrue(e.settled())
         self.assertEqual(sleeps[0], 25.0)
         self.assertEqual(sleeps[1], 2.0)
 
-    # 5. 【呼吸·开始】提示: 要等对方明说才接
-    def test_start_message_waits_for_explicit_go_when_confirming(self):
+    # 5. 【呼吸·开始】提示: 放行了才接
+    def test_start_message_says_release_is_what_grafts(self):
         import hook
-        cfg = {"trigger_tokens": 600000, "confirm_before_graft": True}
-        m = hook.start_message(700000, cfg)
-        self.assertIn("/volume-breath:go", m)
-        self.assertIn("才接回", m)
+        m = hook.start_message(700000, {"trigger_tokens": 600000})
+        self.assertIn("对方明说可以接了并放行", m)
+        self.assertNotIn("volume-breath:go", m)
         self.assertNotIn("自动接回", m)
-
-    def test_start_message_auto_when_not_confirming(self):
-        import hook
-        cfg = {"trigger_tokens": 600000, "confirm_before_graft": False}
-        self.assertIn("自动接回", hook.start_message(700000, cfg))
 
     # 6. 禁词表走配置, 缺省空
     def test_banned_words_default_empty_and_configurable(self):

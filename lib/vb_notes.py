@@ -13,27 +13,24 @@ DEFAULT_DIR = os.path.join(os.path.dirname(LIB), "words", "notes")
 
 # 统一的名字: 什么时候递
 KINDS = {
-    "start": "到点、后台开始写",
-    "start_plain": "到点、后台开始写(没有先整理待办再报一声这一步的窗用)",
-    "ready": "卷写好了、等放行",
+    "start_audit": "到点、后台开始写(会派兵查漏的窗: 先整理待办、报整理好了、跟对方逐条过、对方说接吧才放行)",
+    "start_plain": "到点、后台开始写(没有派兵查漏的窗: 同上, 少了报整理好了这一步)",
     "graft_soon": "放行了、马上要接(请停在空闲)",
     "done": "接回并核过了",
     "fail": "这回停了",
-    "fallback": "过了兜底线人还没回",
-    "reach1": "找人第一级(起算后 15 分钟)",
-    "reach2": "找人第二级(再 15 分钟)",
+    "fallback": "过了兜底线、人还没放行",
+    "reach1": "找人第一步(报整理好了后 15 分钟对方没说话)",
+    "reach2": "找人第二步(再 15 分钟; 能打电话就打电话)",
     "todo_remind": "卷写好了、窗还没报整理好(兜底网·提醒, 递一次)",
     "todo_spawned": "窗仍没报、程序已替窗起了核账兵(兜底网)",
-    "start_audit": "到点、后台开始写(配了待办本、会派兵查漏的窗: 先整理待办, 整理完用命令报一声)",
     "todo_auto": "没有待办本、程序自动建了两本",
     "books_busy": "要起核账兵时这两本被另一个会话的兵握着(写入锁), 先等(递一次)",
     "audit_back": "核账兵交回",
     "audit_fail": "核账兵没起成/没跑完",
     "gap": "接回后对账有漏记",
-    "no_volume": "人说可以接了, 可没有写好的卷",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "no_volume", "unverified", "fallback")
+ONE_LINE = ("reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
 
 
@@ -42,16 +39,20 @@ class _Keep(dict):
         return "{" + k + "}"
 
 
+OLD_NAMES = {"start": "start_audit"}   # 旧名: 自带文案目录里有旧名文件就用它, 没有就落到新名
+
+
 def template(kind, notes_dir=None):
-    if kind not in KINDS:
+    if kind not in KINDS and kind not in OLD_NAMES:
         raise KeyError(f"没有这张纸条: {kind}")
-    for d in (notes_dir, DEFAULT_DIR):
-        if not d:
-            continue
-        p = os.path.join(d, kind + ".txt")
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                return f.read().rstrip("\n")
+    for name in ((kind, OLD_NAMES[kind]) if kind in OLD_NAMES else (kind,)):
+        for d in (notes_dir, DEFAULT_DIR):
+            if not d:
+                continue
+            p = os.path.join(d, name + ".txt")
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8") as f:
+                    return f.read().rstrip("\n")
     raise FileNotFoundError(f"纸条 {kind} 的文案文件不在({notes_dir or DEFAULT_DIR})")
 
 

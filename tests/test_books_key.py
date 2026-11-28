@@ -28,8 +28,10 @@ class KeyBase(TA.Base):
         return b
 
     def auditor_on(self, cfg, books, sid, **kw):
+        if kw.pop("direct", True):
+            A.mark_reported(sid, now=self.t[0])
         a = A.Auditor(sid=sid, cfg=cfg, cwd=self.cwd, session_file=self.session, books=books, started_at=self.t[0] - 10,
-                      ready_at=self.t[0], direct=kw.pop("direct", True), say=None, now=lambda: self.t[0],
+                      ready_at=self.t[0], say=None, now=lambda: self.t[0],
                       since_iso="2026-11-27T08:00:00+13:00", name=sid, **kw)
         return a
 
@@ -255,7 +257,7 @@ class Lock(KeyBase):
         fd, _ = A.try_lock(b)
         said = []
         a = A.Auditor(sid="s2", cfg=c, cwd=self.cwd, session_file=self.session, books=b, started_at=self.t[0] - 10, ready_at=self.t[0],
-                      direct=False, say=lambda x: said.append(x) or True, busy=lambda: False, now=lambda: self.t[0],
+                      say=lambda x: said.append(x) or True, busy=lambda: False, now=lambda: self.t[0],
                       since_iso="2026-11-27T08:00:00+13:00", name="s2")
         self.t[0] += 301
         a.tick()                                  # remind
@@ -392,7 +394,8 @@ class Lock(KeyBase):
         b = self.auto_books(c)
         code = ("import sys, os, json; sys.path.insert(0, %r); import vb_audit as A; import config\n"
                 "cfg = json.loads(sys.argv[1]); books = json.loads(sys.argv[2])\n"
-                "a = A.Auditor(sid='p1', cfg=cfg, cwd=sys.argv[3], session_file=sys.argv[4], books=books, started_at=0, ready_at=0, direct=True,\n"
+                "A.mark_reported('p1')\n"
+                "a = A.Auditor(sid='p1', cfg=cfg, cwd=sys.argv[3], session_file=sys.argv[4], books=books, started_at=0, ready_at=0,\n"
                 "              say=None, now=__import__('time').time, since_iso='2026-11-27T08:00:00+13:00', name='p1')\n"
                 "a.tick()\n"
                 "print(a.proc.pid, flush=True)\n"

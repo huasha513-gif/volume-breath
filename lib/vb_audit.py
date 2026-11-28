@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """呼吸前派兵查漏 + 没有待办本时自动建两本. 只管"什么时候起兵、起什么兵、兵回来怎么交", 不碰会话文件和接回.
 
-两种起法:
-  direct: 用的是自动建的两本(窗不知道这两本, 没法让它报"整理好了") → 回忆一写好就起兵.
-  net   : tmux 模式、用的是你自己配的待办本 → 等窗报"整理好了"(breath todo-done); 窗忘了报就走兜底网(vb_flow.todo_net_step, 只看时间):
-          回忆写好后待办本、窗、人都安静 N 分钟 → 提醒一次; 提醒后再安静 N 分钟还没报 → 程序替窗起兵.
+起法: 等窗报"整理好了"(breath todo-done)才起; 窗忘了报就走兜底网(vb_flow.todo_net_step, 只看时间):
+      回忆写好后待办本、窗、人都安静 N 分钟 → 提醒一次; 提醒后再安静 N 分钟还没报 → 程序替窗起兵.
 兵没收完, 引擎不接回(hold); 兵收完交回一张纸条(递进窗). 兵超时/没起成/没跑完: 记一笔、交一张"没跑成"的纸条, 不拦呼吸.
 兵的提示词只认这个窗的这两本、这个窗的这份会话文件, 最前面钉"只许改这两本"(words/audit_prompt.md).
 """
@@ -56,6 +54,35 @@ def reported_at(sid):
         return os.path.getmtime(report_path(sid))
     except OSError:
         return None
+
+
+def ready_path(sid):
+    return os.path.join(state_dir(), sid + ".ready")
+
+
+def mark_ready(sid, now=None):
+    """窗(或人)报"放行": 记个时刻, 接回那头认这一声(要在这回呼吸开始以后记的才算)."""
+    p = ready_path(sid)
+    with open(p, "a"):
+        pass
+    t = now if now is not None else time.time()
+    os.utime(p, (t, t))
+    return p
+
+
+def ready_signal_at(sid):
+    try:
+        return os.path.getmtime(ready_path(sid))
+    except OSError:
+        return None
+
+
+def clear_signals(sid):
+    for p in (report_path(sid), ready_path(sid)):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 def human_path(sid):
@@ -271,15 +298,79 @@ def summarize(text):
     return "兵交回了，但没按格式写数目，请自己看交回单"
 
 
+class Outbox:
+    """要递进窗的纸条排队: 窗忙/框里有草稿递不进就隔 retry_s 再试, 试满 tries 次放过. 递进一张后窗要开一轮, 这几秒里 pending() 都是 True."""
+
+    def __init__(self, say=None, now=time.time, log=None):
+        self.say, self.now = say, now
+        self.log = log or (lambda *_: None)
+        self.items = []             # [{text, tries, at, max, retry}]
+        self.hold_until = 0.0
+
+    def put(self, text, tries=SAY_TRIES, retry_s=SAY_RETRY_S, still_valid=None, on_sent=None, on_drop=None):
+        """still_valid: 递之前再问一次前提还在不在(比如"对方没回"), 不在了就撤下不递; on_sent: 真递进窗了才回报;
+        on_drop: 撤下或试满放过时回报."""
+        if self.say is not None:
+            self.items.append({"text": text, "tries": 0, "at": 0.0, "max": tries, "retry": retry_s,
+                               "valid": still_valid, "sent": on_sent, "drop": on_drop})
+
+    @staticmethod
+    def _call(fn):
+        if fn is not None:
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def flush(self):
+        t = self.now()
+        for o in list(self.items):
+            if t < o["at"]:
+                break                      # 排头的还没到重试时刻: 后面的也等, 纸条按先后递
+            if o.get("valid") is not None:
+                try:
+                    still = bool(o["valid"]())
+                except Exception as ex:          # 前提核不了 = 当前提不成立: 不递、不算递达, 标记照样收尾
+                    self.log(f"纸条前提核验出错 {type(ex).__name__}: {ex}")
+                    still = False
+                if not still:
+                    self.items.remove(o)
+                    self.log(f"纸条前提已不成立, 撤下没递: {o['text'][:40]}…")
+                    self._call(o.get("drop"))
+                    continue
+            ok = False
+            try:
+                ok = bool(self.say(o["text"]))
+            except Exception as ex:
+                self.log(f"纸条递送出错 {type(ex).__name__}: {ex}")
+            if ok:
+                self.items.remove(o)
+                self.hold_until = max(self.hold_until, t + AFTER_SAY_S)
+                self.log(f"递了纸条: {o['text'][:40]}…")
+                self._call(o.get("sent"))
+                break                      # 一张递进去窗要开一轮, 下一张等它说完
+            o["tries"] += 1
+            o["at"] = t + o["retry"]
+            if o["tries"] >= o["max"]:
+                self.items.remove(o)
+                self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {o['text'][:60]}")
+                self._call(o.get("drop"))
+            break
+
+    def pending(self):
+        return bool(self.items) or self.now() < self.hold_until
+
+
 class Auditor:
     """一次呼吸里的核账兵. 引擎在等接回的循环里每几秒调一次 tick(); tick() 返回 True = 兵还没收完, 先别接回."""
 
-    def __init__(self, *, sid, cfg, cwd, session_file, books, started_at, ready_at, direct, say=None, busy=None, log=None,
-                 now=time.time, since_iso=None, name=None, notes_dir=None):
+    def __init__(self, *, sid, cfg, cwd, session_file, books, started_at, ready_at=None, say=None, busy=None, log=None,
+                 now=time.time, since_iso=None, name=None, notes_dir=None, outbox=None):
         self.sid, self.cfg, self.cwd, self.path = sid, cfg, cwd, session_file
         self.books, self.started_at, self.ready_at = books, started_at, ready_at
-        self.direct, self.say, self.busy_fn = direct, say, busy
+        self.say, self.busy_fn = say, busy
         self.log = log or (lambda *_: None)
+        self.box = outbox if outbox is not None else Outbox(say, now, self.log)
         self.now, self.since_iso = now, since_iso
         self.name = name or (os.path.basename((cwd or "").rstrip("/")) or "这个窗")
         self.notes_dir = notes_dir
@@ -288,8 +379,6 @@ class Auditor:
         self.reason = None
         self.proc = self.au = None
         self.finished = False
-        self.outbox = []            # [{text, tries, at}]
-        self.hold_until = 0.0
         self.result = None
         self.lock_fd = None
         self.lock_wait_since = None
@@ -299,30 +388,19 @@ class Auditor:
     def note(self, kind, **kw):
         text = vb_notes.render(kind, self.notes_dir, **kw)
         push_human(self.sid, text)
-        if self.say is not None:
-            self.outbox.append({"text": text, "tries": 0, "at": 0.0})
+        self.box.put(text)
         return text
 
+    @property
+    def outbox(self):
+        return self.box.items
+
+    @property
+    def hold_until(self):
+        return self.box.hold_until
+
     def flush(self):
-        t = self.now()
-        for o in list(self.outbox):
-            if t < o["at"]:
-                continue
-            ok = False
-            try:
-                ok = bool(self.say(o["text"]))
-            except Exception as ex:
-                self.log(f"纸条递送出错 {type(ex).__name__}: {ex}")
-            if ok:
-                self.outbox.remove(o)
-                self.hold_until = max(self.hold_until, t + AFTER_SAY_S)
-                self.log(f"递了纸条: {o['text'][:40]}…")
-                break                      # 一张递进去窗要开一轮, 下一张等它说完
-            o["tries"] += 1
-            o["at"] = t + SAY_RETRY_S
-            if o["tries"] >= SAY_TRIES:
-                self.outbox.remove(o)
-                self.log(f"纸条试了 {SAY_TRIES} 次都没递进窗, 放过: {o['text'][:60]}")
+        self.box.flush()
 
     # —— 起兵 ——
     def _get_lock(self):
@@ -463,7 +541,7 @@ class Auditor:
     def tick(self):
         hold = self._tick()
         self.flush()
-        return hold or bool(self.outbox) or self.now() < self.hold_until
+        return hold or self.box.pending()
 
     def _tick(self):
         self.flush()
@@ -477,9 +555,6 @@ class Auditor:
         if vb_flow.signal_valid(rep, self.started_at):
             self.start("窗报了整理好了")
             return True
-        if self.direct:
-            self.start("直接起(自动建的两本)")
-            return True
         step = vb_flow.todo_net_step(
             started_at=self.started_at, ready_at=self.ready_at, todo_done_at=rep, now=t, audit_on=True, reminded_at=self.reminded_at,
             spawned=self.spawned, quiet_s=float(self.cfg.get("todo_net_min") or 5) * 60,
@@ -489,6 +564,7 @@ class Auditor:
             self.note("todo_remind")
         elif step == "spawn":
             if self.start("兜底网: 窗没报整理好了"):
+                mark_reported(self.sid)          # 找人的钟从这一刻算(跟窗自己报是同一个信号)
                 self.note("todo_spawned")
         return True
 

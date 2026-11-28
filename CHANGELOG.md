@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.6
+- 拿掉会话文件大小提醒（原说法"约 1.6GB 读档卡死"不准：上游 #97229 说的是 VS Code 扩展在会话文件超过 2GiB 时的问题）。
+
+The tmux flow now graft-releases only: the plugin never grafts just because the volume is written.
+- Numbers: `trigger_tokens` 850000, new `fallback_tokens` 900000, `keep_raw` 300000, `graft_settle_s` 25, `grace_s` 3.5, new `wait_reply_s` 240, new `reach_text_s` / `reach_call_s` 900 / 900.
+- Start note (generic wording): background is writing the new volume with the window's own model; save what needs saving, fill to-do gaps, move finished items; run `breath todo-done` (only then the audit worker starts); list the to-dos one by one to the other party; wait for an explicit "接吧"/"可以接了", then run `breath ready`; keep talking if they are still talking; the 15/30 minute clock starts at the todo-done report; a fallback note comes at the fallback line.
+- New: `breath ready` (release signal, only a signal given after this breath started counts). The graft needs: volume written + audit worker back + release signal + window idle. No time cap (`graft_wait_s` removed).
+- New: find-the-other-party notes. After todo-done, 15 minutes with no real human input in the session file → note 1; 15 more → note 2 ("能打电话就打电话"); stops as soon as they speak (program-delivered notes, hook and system reminders do not count). The program only delivers notes; it never sends a message or places a call.
+- New: fallback note when usage reaches `fallback_tokens` and the breath is not released yet.
+- New: after the graft a "【呼吸·完成】" note is delivered into the window so it speaks on its own (waits up to `wait_reply_s`); the quiz result is still shown separately.
+- Audit worker: no more "start at once" path; it starts on `todo-done` (or the quiet-time safety net) and runs while the volume is being written.
+- Removed: `confirm_before_graft`, `graft_wait_s`, `first_breath` (the "ask" mode), `/volume-breath:go`, the notes `start` / `ready` / `no_volume`. An old config that still has these keys is reported by doctor as "unknown keys (ignored)".
+- Notes to the window are delivered strictly in the order they were queued: a note the busy window refused is retried before any later note goes in.
+- Tests: `tests/test_flow026.py` (numbers, start note, ready signal, human-speech filter, reach ladder, fallback, release-only wait); older tests adjusted. Real tmux windows on Claude Code 2.1.281 and 2.1.332 with low thresholds (trigger 70000, fallback 80000, find-the-other-party steps 60 s each): the other party answers "接吧" after the to-do list; the other party stays silent (find-the-other-party notes, fallback note); in all cases the window releases, the graft happens and the window speaks on its own.
+
 ## 0.2.5
 
 Removed the manual (non-tmux) mode; tmux is the only mode.

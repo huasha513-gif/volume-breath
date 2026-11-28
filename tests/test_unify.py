@@ -189,7 +189,7 @@ class Notes(unittest.TestCase):
         lim = N.load_limits()
         for k in N.KINDS:
             t = N.render(k, mins=15, memo="写好了", vol=3, chars=1000, why="x", state="y", run_dir="/r", tokens=1, summary="s", path="/p", n=1,
-                         where="/w", detail="d", head_text="h", head_local="t", gap="", todo="/t", done="/d", report="breath todo-done")
+                         where="/w", detail="d", head_text="h", head_local="t", gap="", todo="/t", done="/d", report="breath todo-done", ready="breath ready", active="2 卷", archived="", old="一字没动", block_chars=12345)
             self.assertEqual(N.problems(k, t, lim), [], k)
             self.assertNotIn("{", t, k)
 

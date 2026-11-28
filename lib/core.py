@@ -72,7 +72,7 @@ RECENT_TAG = "〔最近我们怎么样〕"
 RECENT_RE = re.compile(r"(?m)^[ \t]*[-*•]?[ \t]*〔最近我们怎么样〕[ \t]*[:：]?[ \t]*(.*)$")
 RECENT_MAX = 80
 RECENT_BAN_RE = re.compile(r"红线|称呼|规矩|不许|必须|待办|[「」『』“”\"]")
-ITEM_DONE_RE = re.compile(r"办完|做完|已完成|完成了|已交付|交付了|完结|已上线|收尾了|已收口|不做了|\bdone\b|\bfinished\b|\bcompleted\b", re.I)
+ITEM_DONE_RE = re.compile(r"办完|做完|已完成|完成了|已交付|交付了|完结|已上线|收尾了|已收口|已闭环|闭环了|备查|不做了|\bdone\b|\bfinished\b|\bcompleted\b", re.I)
 ITEM_OPEN_RE = re.compile(r"还没|没办|未办|没做|没上线|没装|没合|没验|在等|卡在|待对方|下一步|\bpending\b|\bnot yet\b|\bblocked\b", re.I)
 TODO_ID_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z]{1,2}\d{1,3}|#\d{2,4})(?![0-9])")
 
@@ -388,6 +388,9 @@ def local_dt(ts):
         return None
 
 
+PROGRAM_NOTE_PREFIXES = ("【呼吸·", "【系统·")
+
+
 class Dialect:
     """本子写法: 人的话怎么认、时刻从哪取、哪种记录能当保留段的开头、素材里各行怎么写. 内核别处不写死格式, 都问这里.
     缺省这一套 = 普通 CC 会话: 人打的每一句都算; 行首带 [年-月-日 时:分] 的用行首时刻, 没有就用记录自己的时间戳.
@@ -402,7 +405,14 @@ class Dialect:
 
     def complete_human(self, r):
         t = (r.get("text") or "").strip()
-        return bool(r.get("human")) and len(t) >= 2 and not t.startswith(("<", "/", "[Pasted text", "[Request interrupted"))
+        if not (bool(r.get("human")) and len(t) >= 2):
+            return False
+        if not self.stamped:
+            if t.startswith(PROGRAM_NOTE_PREFIXES):      # 程序自己递进窗的纸条不算人说的话
+                return False
+            if t.startswith("<pasted_content"):          # 人粘的长文被 CC 包了一层壳, 里头还是人的话
+                return True
+        return not t.startswith(("<", "/", "[Pasted text", "[Request interrupted"))
 
     def is_hers(self, r):
         """兜底选切点时优先拿来当开头的: 人的完整一句(stamped 时还得带行首时刻)."""

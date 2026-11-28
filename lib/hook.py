@@ -17,8 +17,8 @@ import config as cfgmod  # noqa: E402
 import engine as eng  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
+from vb_session import last_usage  # noqa: E402
 
-GO_RE = re.compile(r"^\s*/?(?:volume-breath:)?(?:breath-)?go\s*$", re.I)
 CMD_RE = re.compile(r"^\s*/volume-breath:(status|undo|doctor)\b", re.I)
 BUSY_PHASES = ("starting", "writing", "ready", "grafting")
 
@@ -27,46 +27,6 @@ def out(**kw):
     if kw:
         sys.stdout.write(json.dumps(kw, ensure_ascii=False))
     sys.stdout.flush()
-
-
-def last_usage(path):
-    """会话文件尾部最近一轮实际送入的 token 数; 之后又有分界线(压过了, 还没新用量) 或读不到 → None."""
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        return None
-    for window in (300_000, 4_000_000, 40_000_000):
-        with open(path, "rb") as f:
-            start = max(0, size - window)
-            f.seek(start)
-            data = f.read()
-        lines = data.split(b"\n")
-        if start > 0:
-            lines = lines[1:]
-        for raw in reversed(lines):
-            if b'"compact_boundary"' in raw:
-                try:
-                    d = json.loads(raw)
-                except ValueError:
-                    continue
-                if d.get("subtype") == "compact_boundary" and not d.get("isSidechain"):
-                    return None
-            if b'"usage"' not in raw or b'"assistant"' not in raw:
-                continue
-            try:
-                d = json.loads(raw)
-            except ValueError:
-                continue
-            m = d.get("message") or {}
-            if d.get("type") != "assistant" or d.get("isSidechain") or str(m.get("model") or "<").startswith("<"):
-                continue
-            us = m.get("usage") or {}
-            tot = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
-            if tot > 0:
-                return tot
-        if start == 0:
-            break
-    return None
 
 
 def legacy_compactions(path):
@@ -82,14 +42,14 @@ def legacy_compactions(path):
     return n
 
 
-def spawn_worker(sid, path, cwd, pane, confirmed=False):
+def spawn_worker(sid, path, cwd, pane):
     d = os.path.join(cfgmod.data_dir(), "logs")
     os.makedirs(d, exist_ok=True)
     cmd = [sys.executable, os.path.join(HERE, "engine.py"), "run", "--session", sid, "--path", path, "--cwd", cwd or "", "--pane", pane]
     log = open(os.path.join(d, f"{sid[:8]}.log"), "a")
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=os.environ.copy())
-    eng.write_state(sid, phase="starting", pid=p.pid, pane=pane, path=path, cwd=cwd, confirmed=confirmed,
-                    go=False, error=None, message=None, shown=True, started=time.time())
+    eng.write_state(sid, phase="starting", pid=p.pid, pane=pane, path=path, cwd=cwd,
+                    error=None, message=None, shown=True, started=time.time())
     return p
 
 
@@ -141,10 +101,8 @@ def check_stale(sid, st):
 
 
 def start_message(use, cfg):
-    head = f"【呼吸·开始】用量 {use} 到了触发线 {cfg['trigger_tokens']}，后台开始写回忆"
-    if cfg.get("confirm_before_graft"):
-        return head + "，写好后等你明说——输入 /volume-breath:go——才接回；你还在聊、还没说，就不会自己接（不替你判断聊完了没有）。"
-    return head + "，写好后窗空闲时自动接回。"
+    return (f"【呼吸·开始】用量 {use} 到了触发线 {cfg['trigger_tokens']}，后台开始写回忆；写好、待办对完、对方明说可以接了并放行之后，"
+            "窗空闲时才接回。")
 
 
 def sentinel(ev, d):
@@ -160,33 +118,19 @@ def sentinel(ev, d):
         if vm:
             msgs.append(vm)
     pane = os.environ.get("TMUX_PANE")
-    if ph == "ready" and cfg["confirm_before_graft"] and not st.get("confirmed") and not st.get("notified_ready"):
-        eng.write_state(sid, notified_ready=True)
-        msgs.append(f"【呼吸·回忆写好了】卷 {st.get('vol')}（{st.get('vol_chars')} 字）已写好并核对过。输入 /volume-breath:go 确认，窗空闲后自动接回。")
-    elif ph not in BUSY_PHASES:
-        try:
-            size = os.path.getsize(path)
-        except OSError:
-            size = 0
-        if size > cfg["size_guard_bytes"] and not st.get("size_warned"):
-            eng.write_state(sid, size_warned=True)
-            msgs.append(f"【呼吸·提醒】会话文件已有 {size / 1e9:.2f} GB，接近上游已知的读档卡死线(约 1.6GB, anthropics/claude-code#97229)。建议尽快呼吸一次(/volume-breath:go)。")
+    if ph not in BUSY_PHASES:
         if not (ph == "failed" and time.time() < (st.get("retry_after") or 0)):
             use = last_usage(path)
             if use is not None and use >= cfg["trigger_tokens"]:
                 first_time = not os.path.exists(os.path.join(cfgmod.data_dir(), "volumes", sid, "index.jsonl"))
                 n_old = legacy_compactions(path) if first_time else 0
-                ask = n_old and cfg["first_breath"] == "ask"
                 if n_old and not st.get("legacy_noted"):
                     eng.write_state(sid, legacy_noted=True)
                     msgs.append(f"【呼吸·首次】这个会话以前被压缩过 {n_old} 次（老式摘要）。第一次呼吸只从现在起管：老式摘要原样收成第 1 卷"
                                 "不丢，新卷接着写；整个会话从头重新分卷这版没做。"
-                                + ("先问一句：输入 /volume-breath:go 确认开始（first_breath=ask）。" if ask else "不用做什么，已开始。"))
-                if ask:
-                    eng.write_state(sid, phase="asking", asked=True)
-                else:
-                    spawn_worker(sid, path, cwd, pane, confirmed=False)
-                    msgs.append(start_message(use, cfg))
+                                "不用做什么，已开始。")
+                spawn_worker(sid, path, cwd, pane)
+                msgs.append(start_message(use, cfg))
     msgs = [m for m in msgs if m]
     if msgs:
         out(systemMessage="\n".join(msgs))
@@ -217,22 +161,6 @@ def on_prompt(d):
         out(decision="block", reason=run_command(m.group(1).lower(), sid, cwd))
         return
     if not eng.in_tmux():
-        if GO_RE.match(prompt):
-            out(decision="block", reason="【呼吸】" + eng.NOT_IN_TMUX)
-        return
-    cfg = cfgmod.load(cwd)
-    st = check_stale(sid, eng.read_state(sid)) if sid else {}
-    ph = st.get("phase")
-    if GO_RE.match(prompt):
-        pane = os.environ.get("TMUX_PANE")
-        if ph == "ready":
-            eng.write_state(sid, confirmed=True)
-            out(decision="block", reason="【呼吸】收到确认，窗空闲后自动接回。")
-        elif ph == "asking" or ph in (None, "", "idle", "done", "failed"):
-            spawn_worker(sid, path, cwd, pane, confirmed=True)
-            out(decision="block", reason="【呼吸】收到，开始写回忆（后台，几分钟）。写好后窗空闲时自动接回。")
-        else:
-            out(decision="block", reason=f"【呼吸】现在的状态是 {ph}，没有可确认的。")
         return
     sentinel("prompt", d)
 

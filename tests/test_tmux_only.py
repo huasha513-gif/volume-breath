@@ -63,11 +63,9 @@ class TmuxOnly(unittest.TestCase):
         self.assertIn(SAY, other)
         self.assertFalse(os.path.exists(os.path.join(self.home, "doctor_seen.json")))
 
-    def test_go_outside_tmux_is_refused_with_the_sentence(self):
-        out = json.loads(self.hook("prompt", {"prompt": "/volume-breath:go"}))
-        self.assertEqual(out["decision"], "block")
-        self.assertIn(SAY, out["reason"])
-        self.assertFalse(os.path.isdir(os.path.join(self.home, "state")) and os.listdir(os.path.join(self.home, "state")))
+    def test_go_command_is_gone(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "commands", "go.md")))
+        self.assertEqual(self.hook("prompt", {"prompt": "/volume-breath:go"}), "")
 
     def test_doctor_command_says_it_every_time(self):
         for _ in range(2):
@@ -105,7 +103,7 @@ class TmuxOnly(unittest.TestCase):
         self.assertTrue(cfg["_old_mode"])
 
     def test_commands_are_user_only_with_the_new_fallback_text(self):
-        for n in ("go", "undo", "doctor", "status"):
+        for n in ("undo", "doctor", "status"):
             with open(os.path.join(ROOT, "commands", n + ".md"), encoding="utf-8") as f:
                 t = f.read()
             self.assertIn("disable-model-invocation: true", t, n)

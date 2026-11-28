@@ -8,10 +8,9 @@ import sys
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DEFAULTS = {
-    "trigger_tokens": 600000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
+    "trigger_tokens": 850000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
+    "fallback_tokens": 900000,       # 兜底线: 用量到这儿、对方还没放行, 再递一张兜底纸条(窗自己把待办捋全、没问题就放行); 设成 0 = 不发
     "keep_raw": 300000,              # 切点之后原话保留多少 token(换算后的估值)
-    "confirm_before_graft": False,   # True: 回忆写好后只提醒, 你输入 /volume-breath:go 确认才接回
-    "first_breath": "from_now",      # 会话里已有老式压缩摘要、又没有卷册时: "from_now"(默认, 老式摘要原样收成第 1 卷) / "ask"(先问一次, 要确认)
     "model": None,                   # 写卷用的模型; None=用会话文件里最近一次的模型
     "write_effort": "high",
     "index_effort": "medium",
@@ -51,10 +50,11 @@ DEFAULTS = {
     "quiz_model": "sonnet",
     "quiz_n": 8,
     "quiz_min": 6,
-    "size_guard_bytes": 1600000000,  # 会话文件到这个大小就提醒(上游 issue #97229: 过大会读档卡死)
-    "grace_s": 2.0,                  # tmux 模式: 窗空闲后再等几秒确认没有半路上的字
-    "graft_settle_s": 0,             # tmux 模式: 窗空闲后接回前多等几秒让窗里那一轮说完(缺省 0; 无论多少, 这几秒里会话文件长了都不接)
-    "graft_wait_s": 21600,           # 写好以后最多等多久接回(等空闲/等你确认), 超了放弃这次
+    "grace_s": 3.5,                  # 窗空闲后再等几秒确认没有半路上的字
+    "graft_settle_s": 25,            # 递完【呼吸·要接了】后先等几秒让窗里那一轮说完, 再看空闲接回(这几秒里会话文件长了都不接)
+    "wait_reply_s": 240,             # 接回后最多等窗回话多久(拿第一次真实用量)
+    "reach_text_s": 900,             # 找人第一步: 报整理好了后对方这么多秒没在会话里说话, 递一张纸条叫窗联系对方(15 分钟)
+    "reach_call_s": 900,             # 找人第二步: 第一步纸条后再这么多秒还没说话, 再递一张(能打电话就打; 30 分钟)
     "graft_check": "expect",         # 接回成没成怎么核(下一次真请求的用量): "expect"=老尺没过再看预计该降多少; "ratio"=只用老尺(降到九成以下)
     "drop_open_pack": True,          # 保留段里的会话开场包(重开时系统贴的设置/技能单/工具名清单)不进保留名单: 接回后系统会重新贴一份, 留着就是两份
     "drop_probe": True,              # 保留段里 /context 的输出也不留
@@ -108,7 +108,7 @@ def main():
             print("已有配置:", p)
         else:
             with open(p, "w", encoding="utf-8") as f:
-                json.dump({k: v for k, v in DEFAULTS.items() if k in ("trigger_tokens", "keep_raw", "confirm_before_graft", "first_breath")},
+                json.dump({k: v for k, v in DEFAULTS.items() if k in ("trigger_tokens", "fallback_tokens", "keep_raw")},
                           f, ensure_ascii=False, indent=2)
             print("写了缺省配置:", p)
         return 0

@@ -73,8 +73,10 @@ class Base(unittest.TestCase):
 
     def auditor(self, cfg, books, direct, say=True, busy=None, ready_at=None):
         self.started = self.t[0] - 10
+        if direct:                      # 窗已经报了"整理好了": 下一拍就起兵
+            A.mark_reported("sid1", now=self.t[0])
         return A.Auditor(sid="sid1", cfg=cfg, cwd=self.cwd, session_file=self.session, books=books, started_at=self.started,
-                         ready_at=ready_at if ready_at is not None else self.t[0], direct=direct, say=self.say if say else None,
+                         ready_at=ready_at if ready_at is not None else self.t[0], say=self.say if say else None,
                          busy=busy, now=lambda: self.t[0], since_iso="2026-11-27T08:00:00+13:00", name="测试窗")
 
     def own_books(self):
@@ -149,8 +151,8 @@ class Prompt(Base):
         self.assertIsNone(re.search(r"/(?:data|home)/", tpl))
 
 
-class Direct(Base):
-    def test_direct_starts_at_once_holds_until_done_then_delivers_note(self):
+class Reported(Base):
+    def test_reported_starts_at_once_holds_until_done_then_delivers_note(self):
         b = self.own_books()
         a = self.auditor(self.cfg(), b, direct=True)
         self.assertTrue(a.tick())
@@ -313,7 +315,8 @@ class EngineGlue(unittest.TestCase):
         c.update(cfg)
         logs = []
         return types.SimpleNamespace(cfg=c, args=types.SimpleNamespace(cwd=self.tmp), pane=None, sid="sid9", path="/x", log=logs.append,
-                                     vols=types.SimpleNamespace(meta=None), auditor=None, logs=logs)
+                                     vols=types.SimpleNamespace(meta=None), auditor=None, logs=logs,
+                                     outbox=A.Outbox(None))
 
     def test_switch_off_creates_nothing_and_starts_nothing(self):
         e = self.fake(audit=False)
