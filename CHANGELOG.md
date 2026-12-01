@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+- 写回忆被接口拦下（常见于 Fable 系模型写干活多的会话）时，下一回自动换 `writer_fallback_model`（缺省 `claude-opus-5-5`，原模型带 `[1m]` 就也带上）接着写，不再隔两分钟拿同一个模型再撞；这一程往后都用它，日志和 result.json 的 `writer_fallback` 记下从哪换到哪。设成 `null` 就照旧。
+- When writing the volume is refused by the API, the next try switches to `writer_fallback_model` (default `claude-opus-5-5`, keeps `[1m]`) instead of retrying the same model; logged in run.log and `result.json` as `writer_fallback`. Set it to `null` to keep the old behaviour.
+- Tests: `tests/test_writer_fallback.py`.
+
 ## 0.2.6
 - 拿掉会话文件大小提醒（原说法"约 1.6GB 读档卡死"不准：上游 #97229 说的是 VS Code 扩展在会话文件超过 2GiB 时的问题）。
 

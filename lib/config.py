@@ -32,6 +32,7 @@ DEFAULTS = {
     "day_band": [0.4, 1.5],
     "write_retries": 2,
     "retry_wait": 120,
+    "writer_fallback_model": "claude-opus-5-5",   # 写回忆被 API 拦下时, 下一回换这个模型接着写(原模型带 [1m] 就也带上); None = 不换, 照旧同一个模型重试
     "fix_rounds": 2,                # 核对不过照原话改几回(第一卷最长, 1 回常不够)
     "banned_words": [],              # 禁词表: 新卷里出现就判红
     "todo_book": None,               # 可选: 你的待办文件(md); 没有就静默跳过 P11 待办核对

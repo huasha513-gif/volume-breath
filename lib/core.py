@@ -2756,6 +2756,20 @@ class Run:
             self.result["calls"] = self.calls
             self.save()
 
+    def switch_writer(self, tag):
+        """写回忆被 API 拦下(常见于 Fable 系写干活多的会话)时, 这一程往后改用 writer_fallback_model 写, 不再隔两分钟拿同一个模型再撞; 换过返回 True."""
+        fb = getattr(self.args, "writer_fallback_model", None)
+        if not fb:
+            return False
+        if self.model.endswith("[1m]") and not fb.endswith("[1m]"):
+            fb += "[1m]"
+        if self.model.split("[")[0] == fb.split("[")[0]:
+            return False
+        self.log(f"{tag} 被拦: 写卷模型 {self.model} 换成 {fb} 接着写(这一程往后都用它)")
+        self.result["writer_fallback"] = {"from": self.model, "to": fb, "at": tag}
+        self.model = fb
+        return True
+
     def call(self, tag, user, system=None, effort=None):
         """直调 + 对方的重试规矩: 被拦(或出错)就隔 --retry-wait 秒再试, 最多再试 --write-retries 次; 三回都不行抛 Blocked."""
         recs = []
@@ -2766,6 +2780,8 @@ class Run:
             if rec["ok"]:
                 return rec["text"]
             if k < self.args.write_retries:
+                if rec["blocked"] and self.switch_writer(tag):
+                    continue
                 self.log(f"{tag} 第 {k + 1} 回{'被拦' if rec['blocked'] else '出错'}, 隔 {self.args.retry_wait:.0f}s 再试")
                 time.sleep(self.args.retry_wait)
         nb = sum(1 for r in recs if r["blocked"])
