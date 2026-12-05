@@ -25,6 +25,7 @@ import quiz as bq  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_notes  # noqa: E402
+import vb_cycle  # noqa: E402
 from vb_session import HumanWatch, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -120,15 +121,20 @@ class Engine(Run):
             self.started = time.time()
             self.st(phase="writing", pid=os.getpid(), run_dir=self.dir, pane=self.pane, path=self.path,
                     started=self.started, error=None, vol_dir=self.vols.dir)
-            self.log(f"开始呼吸 sid={self.sid} 触发={self.cfg['trigger_tokens']} 兜底={self.cfg.get('fallback_tokens')} 保留原话={a.keep_raw} 摘要词={a.words}")
+            self.log(f"开始呼吸 sid={self.sid} 触发={self.cfg['trigger_tokens']} 兜底={self.cfg.get('fallback_tokens')} 目标留原话={a.keep_raw}(只算原话, 不含回忆块和开场包) 摘要词={a.words}")
+            self.cycle = vb_cycle.Cycle(os.path.join(state_dir(), self.sid + ".cycle.json"))
+            self.cyc = self.cycle.begin()
+            if self.cyc["n"] > 1:
+                self.log(f"本周期第 {self.cyc['n']} 回呼吸(整理好了记号 {self.cyc['todo_done_at']}, 核账兵交回记号 {self.cyc['audit_back_at']})")
             self.clear_old_signals()
             self.backup()
             self.plan()
-            self.start_write()
+            # 0.2.10: 开始纸条在起笔写卷之前就排进队(写卷一开头就失败也照发, 窗不会只收到"建账本"那句就没下文)
             self.outbox = vb_audit.Outbox(self.say, log=self.log)
             self.hw = HumanWatch(self.path)
             self.audit_begin()
             self.send_start_note()
+            self.start_write()
             self.wait_both()
             self.assemble_block()
             self.st(block_chars=len(self.block), block_info=self.block_info)
@@ -151,22 +157,74 @@ class Engine(Run):
         except Exception:
             pass
         self.st(phase="failed", error=why, retry_after=time.time() + (3600 if self.blocked_final else 900), notified_fail=False)
+        self.fail_note(why)
+
+    def fail_note(self, why):
+        """0.2.10: 开始纸条已经排进队/递出去了, 这回又没写成 → 补一张"回忆这回没写成、等下回"(同时把还没递出去的纸条尽量递掉). 出错只记日志."""
+        ob = getattr(self, "outbox", None)
+        if ob is None or not getattr(self, "pane", None):
+            return
+        try:
+            text = vb_notes.render("fail", None, why=why, state="会话没动、回忆这回没写成，开始纸条里的事先不用做，稍后自动再试", run_dir=self.dir)
+            ob.put(text, tries=60, retry_s=2.0)
+            for _ in range(30):
+                ob.flush()
+                if not ob.pending():
+                    break
+                time.sleep(2)
+        except Exception as ex:
+            self.log(f"补发没成纸条出错 {type(ex).__name__}: {ex}")
 
     # —— 呼吸前派兵查漏 ——
     def say(self, text):
-        """把一张纸条打进窗的输入框并回车; 窗忙/框里有草稿就不打, 返回 False(调用方隔一会儿再试)."""
+        """把一张纸条打进窗的输入框并回车; 窗忙/框里有草稿就不打, 返回 False(调用方隔一会儿再试).
+        0.2.10 R1: 只在能证明"整框看得全、整个就是刚打的字"时按回车(core.box_shows_whole: ❯ 那一行就是纸条开头、没有空行、
+        没有多出的行). 带换行、或长到占 3 行以上的纸条, 全文写进文件, 框里只打一句指路的短话. 打进去以后对不上(框里夹进了别人的字、或没打进去) → 不按回车、
+        不清框(证明不了删的只是自己的字), 记"不明", 不算递到, 留给人处理."""
         if not self.pane:
             return False
         ok, _ = idle_clean(self.pane)
         if not ok:
             return False
-        tmux("send-keys", "-t", self.pane, "-l", text)
-        time.sleep(0.5)
-        if pane_state(self.pane)["draft"] != re.sub(r"\s", "", text):
-            tmux("send-keys", "-t", self.pane, "C-u")
+        width = self.pane_width()
+        typed = text if core.direct_ok(text, width) else self.note_pointer(text, width)
+        if typed is None:
             return False
-        tmux("send-keys", "-t", self.pane, "Enter")
-        return True
+        tmux("send-keys", "-t", self.pane, "-l", typed)
+        draft = ""
+        for wait in (0.2, 0.3, 0.5, 0.5):          # 等屏幕画完; 画慢了多看几眼
+            time.sleep(wait)
+            st = pane_state(self.pane)
+            draft = st["draft"]
+            if core.box_shows_whole(st.get("rows") or [], typed, width):
+                tmux("send-keys", "-t", self.pane, "Enter")
+                return True
+        self.say_unclear = True
+        self.log(f"纸条不明: 打进去以后框里看得见的跟打的对不上(可能夹进了人打的字, 或没打进去), 没按回车、没清框, 不算递到, 留给人处理; 看得见的: {draft[:40]!r}")
+        return False
+
+    def pane_width(self):
+        try:
+            return int(tmux("display-message", "-p", "-t", self.pane, "#{pane_width}").stdout.strip())
+        except (ValueError, AttributeError):
+            return 80
+
+    def note_pointer(self, text, width):
+        """长纸条: 全文写进状态目录下的 notes/, 返回框里要打的那一句指路的话; 连这一句都放不下(窗太窄)就返回 None 并记日志."""
+        d = os.path.join(state_dir(), "notes")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}_{abs(hash(text)) % 100000:05d}.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.rstrip("\n") + "\n")
+        t0 = text.strip()
+        k = t0.find("】")
+        head = t0[:k + 1] if t0.startswith("【") and 0 < k <= 12 else "【呼吸·纸条】"
+        pointer = f"{head}纸条较长，全文在 {path} ，先读完再照做。"
+        if not core.direct_ok(pointer, width):
+            self.say_unclear = True
+            self.log(f"纸条不明: 窗太窄(宽 {width}), 连指路的那句都看不全, 没打; 全文在 {path}, 请把窗加宽")
+            return None
+        return pointer
 
     def clear_old_signals(self):
         """上回剩下的"整理好了"/"放行"信号不算数: 开始时清掉(时间戳也只认这回开始以后的)."""
@@ -176,6 +234,16 @@ class Engine(Run):
         """起核账兵的准备: 备好两本、造好 Auditor(窗报了整理好了才真起兵). 没开/待办本不在 → self.auditor 留 None."""
         self.auditor = None
         self.books = None
+        cyc = getattr(self, "cyc", None)
+        if vb_cycle.inherited(cyc):
+            gap = vb_cycle.coverage_gap(cyc, getattr(self, "path", None))
+            if not gap:
+                self.log("核账兵: 本周期上一回已报过整理好了、核账兵也交回了, 之后没有新话、本子没变, 这回不再起(开始纸条里已写明)")
+                return
+            self.log(f"核账兵: 本周期上一回核过, 但{gap}, 上回的记号作废, 这回照常准备核账")      # 0.2.10 R2
+            self.cyc = vb_cycle.stale(cyc)
+            if getattr(self, "cycle", None) is not None:
+                self.cycle.reset_marks()
         if not self.cfg.get("audit", True) or os.environ.get("BREATH_AUDIT", "").lower() in ("off", "0", "no"):
             self.log("核账兵: 已关(audit=false), 只写回忆")
             return
@@ -188,6 +256,8 @@ class Engine(Run):
         elif not books["exists"]:
             self.log(f"配置的待办本不在: {books['todo']}, 这回不派兵")
             return
+        gp = getattr(self, "gap_pending_path", lambda: None)()          # 程序追加漏记的那份(卷册目录里); 有这份才让兵往它每条下面写建议处置
+        books["gap"] = gp if gp and os.path.isfile(gp) else None
         self.books = books
         self.auditor = vb_audit.Auditor(
             sid=self.sid, cfg=self.cfg, cwd=self.args.cwd, session_file=self.path, books=books, started_at=self.started,
@@ -207,6 +277,7 @@ class Engine(Run):
             text = vb_notes.render("start_plain", None, **kw)
         if self.books and self.books.get("created"):      # 先说两本放哪, 再递开始纸条(不然窗照开始纸条记完了才知道有这两本)
             self.auditor.note("todo_auto", todo=self.books["todo"], done=self.books["done"])
+        text = vb_cycle.start_prefix(getattr(self, "cyc", None), self.p, audit_on=self.auditor is not None or vb_cycle.inherited(getattr(self, "cyc", None)), who="对方") + text
         self.outbox.put(text, tries=360, retry_s=5.0)
 
     def audit_hold(self):
@@ -216,6 +287,7 @@ class Engine(Run):
             return self.outbox.pending()
         try:
             hold = self.auditor.tick()
+            self.mark_cycle()
         except Exception as ex:
             self.log(f"核账兵这头出错 {type(ex).__name__}: {ex}(放过它, 不拦呼吸)")
             self.auditor, hold = None, False
@@ -223,6 +295,22 @@ class Engine(Run):
             self._hold_shown = hold
             self.st(audit_hold=hold)
         return hold
+
+    def mark_cycle(self):
+        """周期记号: 窗报了整理好了(只认这回开始以后的)、核账兵交回了(成功的), 各记一笔; 重来时开始纸条凭它们说话."""
+        cyc = getattr(self, "cycle", None)
+        if cyc is None or self.auditor is None:
+            return
+        rep = vb_audit.reported_at(self.sid)
+        if vb_flow.signal_valid(rep, self.started):
+            cyc.mark("todo_done_at", rep)
+        if self.auditor.finished and (self.auditor.result or {}).get("ok"):
+            if cyc.mark("audit_back_at"):
+                # 0.2.10 R2: 记下核账兵实际核过的范围: 起兵那一刻会话里最后一句对方的话(兵至少读到这里) + 兵收工、放锁前各本的样子.
+                # 不取此刻的会话尾巴(兵收工以后、这一拍之前进来的话兵没读过). 兵没带这个范围就不记, 重来时照常再核.
+                bound = getattr(self.auditor, "bound", None)
+                if isinstance(bound, dict) and "human" in bound and "books" in bound:
+                    cyc.cover(bound)
 
     # —— 等回忆写好 + 放行 ——
     def released(self):
@@ -245,7 +333,6 @@ class Engine(Run):
         level = reach.due(now, clock, replied=self.hw.spoke_since(clock))
         if level and not getattr(self, "_reach_queued", None):
             mins = max(1, int((now - clock) // 60))
-            memo = "写好了" if self.fork_ready else "还在写"
             self._reach_queued = level
 
             def still(c=clock):
@@ -258,8 +345,13 @@ class Engine(Run):
             def drop():
                 self._reach_queued = None
 
-            self.outbox.put(vb_notes.render("reach%d" % level, None, mins=mins, memo=memo, ready=self.tool_cmd("ready")),
-                            still_valid=still, on_sent=sent, on_drop=drop)
+
+            def text(lv=level, c=clock):
+                # 0.2.10: 递出去那一刻才按真实状态写(排队时回忆可能还在写, 递的时候已经写好了)
+                mm = max(1, int((time.time() - c) // 60))
+                return vb_notes.render("reach%d" % lv, None, mins=mm, memo="写好了" if self.fork_ready else "还在写", ready=self.tool_cmd("ready"))
+
+            self.outbox.put(text, still_valid=still, on_sent=sent, on_drop=drop)
             self.log(f"找人: 对方 {mins} 分钟没在会话里说话, 第 {level} 张纸条排队递给窗(程序不发短信不打电话)")
         elif reach.stage >= 3 and not getattr(self, "_reach_logged", False) and reach.stopped_why:
             self._reach_logged = True
@@ -489,6 +581,10 @@ class Engine(Run):
         vb_audit.clear_signals(self.sid)
 
     def after_graft(self):
+        try:
+            self.cycle.end()          # 接回成功: 这个周期结束, 记号删掉(下一个周期从第 1 回算)
+        except Exception:
+            pass
         self.deliver_done()
         a = self.cfg
         if not a["quiz"] or os.environ.get("BREATH_QUIZ", "").lower() in ("off", "0", "no"):

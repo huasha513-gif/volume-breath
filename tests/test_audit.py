@@ -24,6 +24,9 @@ import os
 for a_ in sys.argv:
     if a_.startswith("CWDFILE="):
         open(a_[8:], "w").write(os.getcwd())
+if "ALWAYSUNK" in sys.argv or ("NEEDENV" in sys.argv and os.environ.get("ANTHROPIC_DEFAULT_SONNET_MODEL")):
+    sys.stderr.write('"claude-sonnet-5-5" isn\'t described by this version\'s model catalog\n[claude-code:unrecognized_model] {}\n')
+    sys.exit(1)
 if "BOOM" in sys.argv:
     sys.exit(3)
 if "SLOW" in sys.argv:
@@ -339,6 +342,43 @@ class EngineGlue(unittest.TestCase):
         e.st = lambda **kw: None
         self.assertFalse(engine.Engine.audit_hold(e))
         self.assertIsNone(e.auditor)
+
+
+class ModelFallback(Base):
+    """0.2.9: 旧版 CC 不认 audit_model_id → 去掉 ANTHROPIC_DEFAULT_SONNET_MODEL 重起一回(只一回)."""
+
+    def with_env(self, flags, env_val="claude-sonnet-5-5"):
+        orig = A.audit_argv_env
+
+        def fake(cfg, *a, **kw):
+            argv, env = orig(cfg, *a, **kw)
+            env = dict(env)
+            env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = env_val
+            return argv, env
+        A.audit_argv_env = fake
+        self.addCleanup(setattr, A, "audit_argv_env", orig)
+        return self.auditor(self.cfg(*flags), self.own_books(), direct=True)
+
+    def test_unknown_model_retries_once_without_env(self):
+        a = self.with_env(["NEEDENV"])
+        self.assertTrue(self.run_to_end(a))
+        self.assertTrue(a.fell_back)
+        self.assertTrue(a.result["ok"], a.result)
+        self.assertNotIn("ANTHROPIC_DEFAULT_SONNET_MODEL", a.env)
+        self.assertTrue(any("本版自带 Sonnet" in s for s in self.said), self.said)
+
+    def test_other_failure_is_not_retried(self):
+        a = self.with_env(["BOOM"])
+        self.run_to_end(a)
+        self.assertFalse(a.fell_back)
+        self.assertFalse(a.result["ok"])
+
+    def test_retry_only_once(self):
+        a = self.with_env(["ALWAYSUNK"])
+        self.run_to_end(a)
+        self.assertTrue(a.fell_back)
+        self.assertFalse(a.result["ok"])
+        self.assertIn("本版自带 Sonnet", a.result["why"])
 
 
 class PermissionArgs(unittest.TestCase):

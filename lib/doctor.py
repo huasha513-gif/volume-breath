@@ -17,6 +17,11 @@ OURS = "volume-breath"
 HOOK_EVENTS = ("UserPromptSubmit", "Stop", "SessionStart", "PreCompact", "PostToolUse")
 
 
+def core_near():
+    import core
+    return core.GRAFT_NEAR_TRIGGER
+
+
 def config_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
@@ -141,6 +146,12 @@ def check(cwd=None, env=None):
         out.append(("bad", f"trigger_tokens({tt}) 不比 keep_raw({kr}) 大多少, 呼吸压不下去; 触发线至少要比保留量高两成"))
     else:
         out.append(("ok", f"触发线 {tt} token, 保留原话 {kr} token"))
+    gc = cfg.get("graft_cap")
+    if gc:
+        if gc >= core_near() * tt:
+            out.append(("warn", f"graft_cap({gc}) 离触发线 {tt} 太近(≥ {core_near():.0%}): 接回后用量可能仍在触发线附近, 会很快再呼吸一回; 建议配到触发线的 {core_near():.0%} 以下"))
+        else:
+            out.append(("ok", f"graft_cap {gc}: 接回后目标上限, 离触发线 {tt} 有余量"))
     pf = [os.path.expanduser(p) for p in cfg["persona_files"]]
     have = [p for p in pf if os.path.isfile(p)]
     out.append(("info", f"写卷时带上的人设文件(只读): {have or '没有(没有人设也能写, 口吻用中性的)'}"))

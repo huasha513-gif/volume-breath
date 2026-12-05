@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,6 +36,10 @@ NIGHT_SPAN_MAX_H = 24.0             # 同一夜(一串隔不到 DAY_GAP_H 的卷
 TOPIC_GAP_MIN = 20.0
 CUT_BAND = (0.5, 1.5)
 DAY_BAND = (0.4, 1.5)
+GRAFT_NEAR_TRIGGER = 0.8            # 0.2.10: graft_cap 超过触发线的这个比例就报出来(接回后离触发线太近, 会连环呼吸)
+GRAFT_OVER_DEFAULT = 1.25           # 0.2.10: 没配 graft_cap 时, 可留原话上限 = keep_raw 的这么多倍(再不会比老办法的 1.5 倍高)
+NEW_VOL_TOKENS = 10000              # 0.2.10: 估接回后回忆块时, 给这回新写的一卷留的余量(一卷约 1 万字×0.8)
+PACK_FALLBACK_TOKENS = 40000        # 0.2.10: 会话里一份开场包都找不到时, 估接回后新贴的开场包占多少
 MAX_CHARS = 20000
 WRITE_RETRIES = 2
 RETRY_WAIT = 120
@@ -513,9 +518,33 @@ def kept_uuids(sess, uuids):
     return out
 
 
+def estimate_pack(recs, est):
+    """接回后系统会新贴一份会话开场包: 拿链上最后一份开场包(以 pack_head 为中心前 8 后 15 条里的 pack)的估量当它的大小; 一份都没有给保底数."""
+    heads = [i for i, r in enumerate(recs) if r.get("pack_head")]
+    if not heads:
+        return PACK_FALLBACK_TOKENS
+    h = heads[-1]
+    return int(sum(est[k] for k in range(max(0, h - 8), min(len(recs), h + 16)) if recs[k].get("drop") == "pack"))
+
+
+def estimate_recall(sess, ch):
+    """接回后回忆块约占多少: 窗里现在这块的字数×TOKENS_PER_CHAR(跟接回时打日志的算法同一个), 再加这回新写一卷的余量; 没有回忆块只算余量."""
+    summ = next((u for u in ch[:12] if sess.recs[u].get("summary")), None)
+    if not summ:
+        return NEW_VOL_TOKENS
+    try:
+        c = sess.record(summ)["message"]["content"]
+        text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if isinstance(b, dict))
+    except Exception:
+        return NEW_VOL_TOKENS
+    return int(len(text) * TOKENS_PER_CHAR) + NEW_VOL_TOKENS
+
+
 def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=TOPIC_GAP_MIN, band=CUT_BAND,
-             day_band=DAY_BAND, floor_uuid=None):
-    """分卷版选切点: 日界 > 换话题处 > 兜底. 都只认人完整的一句当保留段开头.
+             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None):
+    """分卷版选切点: 日界 > 换话题处 > 对方一句完整话的开头(离目标最近) > 老兜底. 都只认人完整的一句当保留段开头(绝不劈开一句话).
+    0.2.10: 上限按"接回后总量"算: graft_cap(接回后目标上限; 没配 = 回忆块+开场包+GRAFT_OVER_DEFAULT×keep_raw)
+    减回忆块估量、减开场包估量, 才是留下的原话最多多少(allowed); 每一档都不许超它.
     floor_uuid(补卷用): 新开头只许落在这一条之后(它是上一个切点的保留段开头); 不在链上就停."""
     ch = sess.chain()
     recs = [sess.recs[u] for u in ch]
@@ -540,17 +569,37 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
         prev_t = t
     lo, hi = band[0] * keep_raw, band[1] * keep_raw
     dlo, dhi = day_band[0] * keep_raw, day_band[1] * keep_raw
-    kind, gap, pick = "fallback", None, None
+    rec_t = int(recall_est) if recall_est is not None else estimate_recall(sess, ch)
+    pack_t = int(pack_est) if pack_est is not None else estimate_pack(recs, est)
+    if graft_cap:
+        cap, cap_src = int(graft_cap), "配置 graft_cap"
+        allowed = cap - rec_t - pack_t
+    else:
+        allowed = int(GRAFT_OVER_DEFAULT * keep_raw)
+        cap, cap_src = allowed + rec_t + pack_t, f"没配 graft_cap, 按 {GRAFT_OVER_DEFAULT}×keep_raw 推"
+    cap_note = ""
+    if allowed < lo:
+        cap_note = f"; graft_cap 太小(可留 {allowed} 不到下限 {int(lo)}), 可留上限抬到下限"
+        allowed = int(lo)
+    target = min(keep_raw, allowed)
+    kind, gap, pick, why3 = "fallback", None, None, ""
     if head_uuid:
         kind = "pinned"
     else:
-        for k, need, a, b in (("day", day_gap_h * 3600, dlo, dhi), ("topic", topic_gap_min * 60, lo, hi)):
+        for k, need, a, b in (("day", day_gap_h * 3600, dlo, min(dhi, allowed)), ("topic", topic_gap_min * 60, lo, min(hi, allowed))):
             c = [x for x in cands if x[1] >= need and a <= x[2] <= b]
             if c:
-                best = min(c, key=lambda x: abs(x[2] - keep_raw))
+                best = min(c, key=lambda x: abs(x[2] - target))
                 kind, gap, pick = k, best[1], (best[0], best[2])
                 break
-    extra = {"band": [int(lo), int(hi)], "day_band": [int(dlo), int(dhi)],
+        if not pick:
+            c = [x for x in cands if lo <= x[2] <= allowed]
+            if c:
+                best = min(c, key=lambda x: abs(x[2] - target))
+                kind, gap, pick = "sentence", best[1], (best[0], best[2])
+                why3 = f"没有日界/换话题处落在 {int(lo)}~{allowed} 里, 改挑对方一句完整话的开头里离 {int(target)} 最近的"
+    extra = {"band": [int(lo), int(hi)], "day_band": [int(dlo), int(dhi)], "graft_cap": cap, "graft_cap_src": cap_src + cap_note,
+             "allowed_keep": int(allowed), "recall_est": rec_t, "pack_est": pack_t,
              "n_day": sum(1 for x in cands if x[1] >= day_gap_h * 3600),
              "n_topic": sum(1 for x in cands if x[1] >= topic_gap_min * 60)}
     if pick:
@@ -559,12 +608,15 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
              "est_keep": int(acc), "est_all": int(sum(est)), "ratio": round(ratio, 4), "pre_total": total,
              "model_in_file": model, "head_is_hers": True, "head_text": head_text(recs[pos]),
              "head_ts": recs[pos].get("ts"), "leaf": ch[-1], "cut_kind": kind, "gap_min": round(gap / 60, 1)}
+        if why3:
+            p["cut_why"] = why3
     else:
-        p = _plan_cut_old(sess, keep_raw, head_uuid, ch, recs, kest, ratio, total, model, min_pos, est_all=int(sum(est)))
+        p = _plan_cut_old(sess, target if not head_uuid else keep_raw, head_uuid, ch, recs, kest, ratio, total, model, min_pos, est_all=int(sum(est)))
         p.update(cut_kind=p.pop("cut_tag", kind) if not head_uuid else kind, gap_min=None)
         p.pop("cut_tag", None)
     p.update(extra)
     pos = p["head_pos"]
+    p["est_graft"] = int(p["est_keep"] + rec_t + pack_t)      # 接回后总量估(留下的原话 + 回忆块 + 新贴的开场包)
     p["est_dropped"] = int(sum(est[pos:]) - sum(kest[pos:]))     # 保留段里不进名单的开场包/探针约占多少
     # 接回后核成败用: 这回写成卷的那一段(不算里头的开场包——接回后系统会重新贴一份, 一进一出)约占多少. 估出来的全长比真用量还大
     # (中途重开过的会话, 开场包那几条估不准)时按比例缩回去, 宁可估少: 估多了会把真接上的判成没接上.
@@ -1273,10 +1325,39 @@ def _line_time(line):
     return _minute(f"{m.group(1)} {int(m.group(2).split(':')[0]):02d}:{m.group(2).split(':')[1]}"), m
 
 
+_OPEN_CLOSE = (("「", "」"), ("“", "”"), ("『", "』"))
+
+
+def _quote_open(line):
+    """这一行末尾是不是还有没合上的引号(对方原话本身带换行, 写手照原样写成两行)."""
+    if any(line.count(a) > line.count(b) for a, b in _OPEN_CLOSE):
+        return True
+    return line.count('"') % 2 == 1
+
+
+def join_quote_lines(sec, max_join=6):
+    """把引号跨行的并成一行(换行当空白, 跟 norm 一个口径), 再一行一行核. 合不上的(下面接不出闭引号)原样保留, 照旧判红."""
+    lines = [l for l in sec.split("\n") if l.strip()]
+    out, i = [], 0
+    while i < len(lines):
+        cur, j = lines[i], i
+        if _quote_open(cur):
+            k, buf = i + 1, cur
+            while k < len(lines) and k - i <= max_join:
+                buf = buf.rstrip() + " " + lines[k].strip()
+                k += 1
+                if not _quote_open(buf):
+                    cur, j = buf, k - 1
+                    break
+        out.append(cur)
+        i = j + 1
+    return out
+
+
 def check_l4(sec, corpus):
     """④对方的原话: 每行要有时刻和引号; 引号里一字不差是对方某一句里连续的一段, 那句的时刻跟这行写的差不过 1 分钟."""
     ok, bad = [], []
-    for line in [l for l in sec.split("\n") if l.strip()]:
+    for line in join_quote_lines(sec):
         if "本卷无" in line and not QUOTE_RE.search(line):
             continue
         t, _ = _line_time(line)
@@ -1302,7 +1383,7 @@ def check_l5(sec, corpus, slack_min=TIME_SLACK_MIN):
     每行要有时刻; 带引号的, 引号里是对方某一句里连续的一段, 那句时刻跟这行差不过 slack 分钟;
     这一行里(日期时刻除外)出现的每个数, 都得在对方那句话里出现. 不带引号的, 得在差不过 slack 分钟的对方某一句话里找齐这行的数."""
     ok, bad = [], []
-    for line in [l for l in sec.split("\n") if l.strip()]:
+    for line in join_quote_lines(sec):
         if "本卷无" in line and not QUOTE_RE.search(line):
             continue
         t, m = _line_time(line)
@@ -2245,6 +2326,7 @@ ID_HEAD_RE = re.compile(r"^\s*(?:[-*]|\|)\s*(?:~~)?\**[^\w\s]{0,3}\s*((?:[AB]\d{
 CLOSED2_GRAM_MIN = 9             # 没编号的一件: 完结本里同一条里至少这么多个四字片段、且占这件片段的一半, 才算对上(P11 那套三个片段散在整本里就算有, 拿来判"办完"太松)
 
 
+GAP_ADVICE_MARK = "↳ 建议处置"   # 0.2.10: 核账兵给每条漏记写的预判(窗醒来只批字); 它不是"处置", 读处置时跳过
 GAP_NOTE = ("> 这一节由呼吸程序追加：每次呼吸写好新卷，新卷②里没办完的事跟这本待办和完结本逐条对，对不上的原样记在这里"
             "（卷号、行号、原文一字不改、核出时刻），不拦接回。醒来逐条归位：真漏了就挪进该在的地方；已经办了或作废了，"
             "在那条下面加一行“↳ 处置：……”。")
@@ -2281,7 +2363,7 @@ def gap_dispositions(book):
         if m:
             cur = {"vol": int(m.group(1)), "line_no": int(m.group(2)), "first": m.group(3).strip(), "dispo": []}
             out.append(cur)
-        elif cur is not None and l.lstrip().startswith("↳"):
+        elif cur is not None and l.lstrip().startswith("↳") and not l.lstrip().startswith(GAP_ADVICE_MARK):
             cur["dispo"].append(l.strip())
     return [dict(g, dispo="\n".join(g["dispo"])) for g in out if g["dispo"]]
 
@@ -2442,7 +2524,7 @@ def pane_state(target):
         if "❯" in plain[i] and plain[i - 1].strip().startswith("─") and any(l.strip().startswith("─") for l in plain[i + 1:]):
             box = i
             break
-    st = {"box": box is not None, "busy": False, "draft": "", "queued": False}
+    st = {"box": box is not None, "busy": False, "draft": "", "queued": False, "rows": []}
     if box is None:
         return st
     parts = [_visible(lines[box]).split("❯", 1)[-1]]
@@ -2451,10 +2533,79 @@ def pane_state(target):
             break
         parts.append(_visible(lines[j]))
     st["draft"] = re.sub(r"[\s ​‌‍﻿]", "", "".join(parts))
+    st["rows"] = [_squash(x) for x in parts]          # 0.2.10 R1: 框里看得见的每一行(第一行 = ❯ 提示符那一行), 去空白
     above = [l for l in plain[max(0, box - 14):box - 1] if l.strip()]
-    st["busy"] = any(BUSY_RE.match(l) for l in above[-6:]) or any("esc to interrupt" in l for l in plain[-4:])
+    st["busy"] = any(BUSY_RE.match(l) for l in above[-6:]) or any("esc to interrupt" in l for l in [x for x in plain if x.strip()][-4:])
     st["queued"] = any("queued message" in l.lower() for l in plain[max(0, box - 14):])
     return st
+
+
+def draft_is_part_of(draft, text):
+    """框里看得见的字(去空白后)是不是这张纸条(去空白后)的一段. 只能当"像不像"的参考:
+    0.2.10 R1 起递纸条和撤回都不凭它动手(看不见的前面可能还有人没打完的字), 见 box_shows_whole / clear_draft."""
+    return bool(draft) and draft in _squash(text)
+
+
+def _squash(text):
+    return re.sub(r"[\s\u00a0\u200b\u200c\u200d\ufeff]", "", text)
+
+
+SAY_SAFE_LINES = 3      # 0.2.10 R1: 直接打进框的字最多占这么多行(一行一段, 不带换行); 更长的走文件 + 一句指路话
+BOX_MARGIN = 6          # 输入框一行比窗宽少的格数(提示符、边距), 按多扣算
+
+
+def cells(s):
+    """显示宽度: 中日韩全角字算 2 格."""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
+
+
+def box_lines(text, width):
+    """这段字打进 width 宽的窗, 输入框里大约占几行(按多算)."""
+    w = max(10, int(width or 80) - BOX_MARGIN)
+    return sum(max(1, -(-cells(line) // w)) for line in text.split("\n"))
+
+
+def direct_ok(typed, width):
+    """能不能直接打进框: 一行(不带换行)、占的行数在 SAY_SAFE_LINES 以内."""
+    return "\n" not in typed and "\r" not in typed and box_lines(typed, width) <= SAY_SAFE_LINES
+
+
+def _rows_clean(rows):
+    """框里看得见的行: 至少一行、不超过 SAY_SAFE_LINES 行、没有一行是空的(空行会把更早的字推出视口)."""
+    return bool(rows) and len(rows) <= SAY_SAFE_LINES and all(rows)
+
+
+def box_shows_whole(rows, typed, width=80):
+    """0.2.10 R1: 能不能证明输入框整个就是 typed. 只认这样的屏: ❯ 提示符那一行(pane_state 要求它正上方就是输入框上边线)
+    是看得见的第一行、一开头就是 typed 的头几个字; 看得见的行一共不超过 SAY_SAFE_LINES、没有空行、逐行接起来一字不差等于 typed;
+    typed 本身是不带换行、占行不超过 SAY_SAFE_LINES 的一句. 框里要是在 typed 前面还有别的字(隔着空行、或滚出了视口), 要么 ❯ 那一行
+    不是 typed 的开头, 要么看得见的多出一行/有空行, 都不算. 看不到 ❯ 那一行(框顶)就认不出输入框、没有 rows, 也不算."""
+    if not direct_ok(typed, width) or not _rows_clean(rows):
+        return False
+    want = _squash(typed)
+    return "".join(rows) == want and want.startswith(rows[0])
+
+
+def clear_draft(target, text, width=80, max_rounds=20):
+    """把刚打进框里的字撤掉: 只有能证明整框就是这段字(box_shows_whole)才动手, C-u 一行行删, 每删一行剩下的
+    必须还是"没有空行、接起来是这段字的开头". 证明不了(看不到框顶、框里有空行、混着别人的字)就不碰, 返回 (False, "不明: ...")."""
+    s = pane_state(target)
+    rows = s.get("rows") or []
+    if not s["draft"] and not any(rows):
+        return True, "框已空"
+    if not box_shows_whole(rows, text, width):
+        return False, f"不明: 证明不了框里整个就是这段字, 不碰: {s['draft'][:40]}"
+    want = _squash(text)
+    for _ in range(max_rounds):
+        tmux("send-keys", "-t", target, "C-u")
+        time.sleep(0.1)
+        s = pane_state(target)
+        rows = s.get("rows") or []
+        if not s["draft"] and not any(rows):
+            return True, "已清空"
+        if not (_rows_clean(rows) and want.startswith("".join(rows))):
+            return False, f"不明: 清到一半框里出现不是这段字的东西, 停手: {s['draft'][:40]}"
+    return False, f"C-u 清了 {max_rounds} 轮框里还有字: {s['draft'][:40]}"
 
 
 def idle_clean(target):
@@ -2530,7 +2681,8 @@ class Run:
         self.sess = Session(self.path)
         a = self.args
         p = plan_cut(self.sess, a.keep_raw, a.head_uuid, a.day_gap_h, a.topic_gap_min, tuple(a.cut_band),
-                     tuple(a.day_band))
+                     tuple(a.day_band),
+                     graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"))
         self.est_written = p["est_written"]
         base = (p["model_in_file"] or "").split("[")[0]
         model = self.args.model or self.model_arg
@@ -2552,14 +2704,24 @@ class Run:
         self.p = p
         self.watch_off = self.sess.offset   # 从这里往后盯: 窗自己压过(兜底 self_compact)就停, 不再等 .ready
         self.log(f"切点: 链 {p['chain_len']} 条, 现总量 {p['pre_total']}, 估全长 {p['est_all']} (比例 {p['ratio']}), "
-                 f"保留从第 {p['head_pos']} 条起 估 {p['est_keep']}, 头一句={'对方的' if p['head_is_hers'] else '人发的'}"
+                 f"保留从第 {p['head_pos']} 条起 估 {p['est_keep']}(只算原话, 不含回忆块和开场包), 头一句={'对方的' if p['head_is_hers'] else '人发的'}"
                  f"「{p['head_text']}」({p['head_local']}), 切在 {p['cut_uuid']}, 模型 {model}, 读档 {time.time() - t0:.1f}s")
         kinds = {"day": "日界", "topic": "换话题处", "pinned": "钉死的开头", "fallback": "退回原办法",
-                 "fallback_less": "退回原办法(往近处少留)", "fallback_over": "退回原办法(只好多留)"}
+                 "fallback_less": "退回原办法(往近处少留)", "fallback_over": "退回原办法(只好多留)",
+                 "sentence": "对方一句完整话的开头(日界、换话题处都不合适)"}
         self.log(f"切点种类: {kinds.get(p['cut_kind'], p['cut_kind'])}"
                  + (f"(对方上一句到这一句隔了 {p['gap_min']} 分钟)" if p.get("gap_min") is not None else "")
                  + f"; 日界找的范围 {p['day_band'][0]}~{p['day_band'][1]}, 换话题处 {p['band'][0]}~{p['band'][1]}; "
                  f"全链共有日界 {p['n_day']} 处、换话题处 {p['n_topic']} 处")
+        over = p["est_keep"] > p["allowed_keep"] and not p["cut_kind"] == "pinned"
+        self.log(f"接回后总量: 目标上限 {p['graft_cap']}({p['graft_cap_src']}); 回忆块约 {p['recall_est']}、新贴开场包约 {p['pack_est']}, "
+                 f"所以留下的原话最多 {p['allowed_keep']}; 这回留 {p['est_keep']}, 接回后估 {p['est_graft']}"
+                 + (f"; 选这一档: {p['cut_why']}" if p.get("cut_why") and p["cut_kind"] == "sentence" else "")
+                 + ("; ⚠ 三档都没找到合法头, 走了老兜底, 留量超过了可留上限" if over else ""))
+        wc = getattr(self, "wcfg", None) or {}
+        tt = getattr(a, "trigger_tokens", None) or (wc.get("breath_at") or 850000 if wc else None)
+        if tt and p["graft_cap"] >= GRAFT_NEAR_TRIGGER * tt:
+            self.log(f"⚠ 接回后目标上限 {p['graft_cap']} 离触发线 {tt} 太近(≥ {GRAFT_NEAR_TRIGGER:.0%}): 接回后用量可能仍在触发线附近, 会很快再呼吸一回; 建议把 graft_cap 配到触发线的 {GRAFT_NEAR_TRIGGER:.0%} 以下")
         if p["cut_kind"].startswith("fallback"):
             self.log("范围里没找到日界或换话题处, 退回原来的办法下刀" + (f": {p['cut_why']}" if p.get("cut_why") else ""))
         if p.get("est_dropped"):

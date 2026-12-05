@@ -121,6 +121,9 @@ def sentinel(ev, d):
     if ph not in BUSY_PHASES:
         if not (ph == "failed" and time.time() < (st.get("retry_after") or 0)):
             use = last_usage(path)
+            quiet = float(cfg.get("post_graft_quiet_s") or 0)
+            if ph == "done" and quiet and time.time() - float(st.get("grafted_at") or 0) < quiet:
+                use = None        # 0.2.10: 刚接回的这几分钟里不再触发同一窗(接回后用量还在触发线附近也不会连环呼吸); 过了这段才重新看
             if use is not None and use >= cfg["trigger_tokens"]:
                 first_time = not os.path.exists(os.path.join(cfgmod.data_dir(), "volumes", sid, "index.jsonl"))
                 n_old = legacy_compactions(path) if first_time else 0

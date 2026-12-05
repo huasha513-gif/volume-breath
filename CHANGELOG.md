@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.10
+- Public-review fixes (three boundary issues):
+  - Note delivery only presses Enter when the whole input box is provably visible and is exactly what was typed. A note long enough to wrap past what the box can show is written in full to `notes/` under the state directory and only a short pointer line is typed. If what shows in the box does not match (someone else's text got in, or nothing landed), Enter is not pressed and the box is not cleared; the note is logged as "unclear" and not counted as delivered. `clear_draft` follows the same rule.
+  - Breath-cycle marks are bound to what was actually reviewed: when the audit worker comes back, the last human message and each ledger's size/mtime are recorded; on a retry, if a new human message arrived or a ledger changed, the old marks are dropped and the audit runs again. Program notes do not count as new messages.
+  - The gap file is locked together with the two ledgers; the first line of the audit prompt and the "touch nothing else" item now list the same writable set, with or without a gap file.
+  - Test samples replaced with made-up sentences unrelated to anyone's real messages; README notes that `graft_cap` is an estimated target (raised to the lower band, and a pinned head or the legacy fallback can exceed it).
+  - Re-review follow-ups (same version): the whole-box proof is now row-based: the prompt row (directly under the input box's top border) must start with the note, the visible rows must number at most 3, contain no blank row, and join to exactly the note; notes containing a newline also go through the file + pointer path. A "foreign prefix + blank rows + short note" screen is reported as unclear. The reviewed range is now the bound the audit worker was sealed with at spawn (last human message) plus the ledger state recorded under the lock when it finished, not the session tail at the time the mark is written; a worker without a sealed bound certifies nothing.
+  - Tests: `tests/test_seams_0210.py`.
+- Fix: the cut point is now chosen against the total context *after* the graft (kept raw messages + recall block + the re-pasted session-start pack), not just the kept raw messages. Before, the recall block and start pack (together often 100k+) were not counted, so a graft could land at 500k+. New per-session `graft_cap` (target ceiling after graft); without it the ceiling is recall + start pack + 1.25 x `keep_raw`. Cut tiers: day boundary > topic change > the start of the other party's nearest complete message; a message is never split; the old fallback is used only when no tier fits (logged with a warning).
+- The start note and logs now say "keeping about X (raw messages only, recall block and start pack not included); estimated about Y after the graft".
+- Breath cycle marks (`lib/vb_cycle.py`): if a breath is retried within the same cycle (e.g. the volume write failed), the start note says "this is round N of this cycle", and if the to-do review and the audit worker already finished in an earlier round, they are not repeated. Marks clear after a successful graft and expire on their own.
+- Audit worker prompt (`words/audit_prompt.md`): every "not sure" item gets one line with a leaning and the reason; items in the gap file get a suggested disposition line; the first line of the hand-back must be the summary line with real numbers (the old placeholder `N` was being copied verbatim).
+- If the volume write fails right away, the start note is still delivered first, followed by a "this round did not finish, will retry" note.
+- `graft_cap` at or above 0.8 x the trigger is reported by `/volume-breath:doctor` and in the cut log; new `post_graft_quiet_s` (default 600 s): right after a successful graft the hooks do not trigger the same session again.
+- The first "looking for the other party" note describes the state at the moment it is delivered, not when it was queued.
+- The audit worker may write a suggested disposition into the gap file (`gap_pending.md` in the volume directory); its permissions widen only to that one file, and only if it exists; the file is backed up first.
+- Known, not changed in this version: the post-graft total is estimated once at the start, so raw messages added between start and release are all kept; if no tier finds a valid head, the fallback can exceed the cap (logged).
+- Tests now restore environment variables and stubs (`mock.patch.dict(os.environ)` / `mock.patch.object`), so the whole suite passes when run together (`python3 -m unittest discover -s tests`).
+- Tests: `tests/test_graft_cap.py`, `tests/test_cycle.py`, `tests/test_fork1205.py`, audit additions in `tests/test_audit.py`.
+
+## 0.2.9
+- Fix: a quote that spans two lines (the other party's own text contained a newline) is now joined before the ④/⑤ verbatim check (newline treated as whitespace via the existing `norm`); altered words are still rejected. Before, the check failed every retry and the breath stopped.
+- Fix: on older Claude Code (e.g. 2.1.281) the default `audit_model_id` is not recognized and the audit worker returned nothing. If the worker fails with an unrecognized-model error, it is restarted once with the bundled `sonnet` alias.
+- Tests: `tests/test_multiline_quote.py`, `ModelFallback` in `tests/test_audit.py`.
+
+## 0.2.8
+- Fix: with a narrow window (80x24) a long note wraps in the input box and only part is visible; the old exact-match check treated it as "not typed" and `C-u` (one line at a time) left residue that blocked every later note. Now a visible part of the note counts as typed, and the retract clears until the box is empty.
+- Tests: `tests/test_say_wrap.py`.
+
 ## 0.2.7
 - 写回忆被接口拦下（常见于 Fable 系模型写干活多的会话）时，下一回自动换 `writer_fallback_model`（缺省 `claude-opus-5-5`，原模型带 `[1m]` 就也带上）接着写，不再隔两分钟拿同一个模型再撞；这一程往后都用它，日志和 result.json 的 `writer_fallback` 记下从哪换到哪。设成 `null` 就照旧。
 - When writing the volume is refused by the API, the next try switches to `writer_fallback_model` (default `claude-opus-5-5`, keeps `[1m]`) instead of retrying the same model; logged in run.log and `result.json` as `writer_fallback`. Set it to `null` to keep the old behaviour.

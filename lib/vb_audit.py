@@ -21,6 +21,7 @@ sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_notes  # noqa: E402
+import vb_cycle  # noqa: E402
 
 PROMPT_FILE = os.path.join(os.path.dirname(HERE), "words", "audit_prompt.md")
 HEAD_RE = re.compile(r"核账兵交回[｜|]\s*补\s*(\d+)\s*处[｜|]\s*挪完结\s*(\d+)\s*条[｜|]\s*拿不准\s*(\d+)\s*条")
@@ -173,8 +174,9 @@ def ensure_auto_books(cwd, cfg=None):
 
 # ───────────────────────── 写入锁 ─────────────────────────
 def lock_targets(books):
-    """兵实际会写的两本(非空的待办本、完结本)的真实路径, 去重、排序: 软链别名、共用同一本都归到同一把锁."""
-    ps = {os.path.realpath(p) for p in (books.get("todo"), books.get("done")) if p}
+    """兵实际会写的每个文件(非空的待办本、完结本, 0.2.10 R3 起还有漏记文件 gap)的真实路径, 去重、排序:
+    软链别名、共用同一本、别的窗把同一个文件配成自己的待办本, 都归到同一把锁."""
+    ps = {os.path.realpath(p) for p in (books.get("todo"), books.get("done"), books.get("gap")) if p}
     return sorted(ps)
 
 
@@ -237,10 +239,14 @@ def since_text(since_iso, now=None):
     return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), t.strftime("%Y年%m月%d日%H时%M分")
 
 
-def build_prompt(tpl, *, todo, done, session_file, workdir, since_iso, name, auto):
+def build_prompt(tpl, *, todo, done, session_file, workdir, since_iso, name, auto, gap=None):
     su, sl = since_text(since_iso)
     return fill(tpl, TODO_BOOK=todo, DONE_BOOK=done or "(没有配完结本: 办完的条目挪进待办本末尾「已办完」一节)", SESSION_FILE=session_file,
                 WORKDIR=workdir, SINCE_UTC=su, SINCE_LOCAL=sl, NAME=name,
+                GAP_FILE=(gap or "(这个窗没有单独的漏记文件, 漏记若有就在待办本里)"),
+                # 0.2.10 R3: 有漏记文件时, 第一行和"别的不碰"那条都把它列进可写范围(只许加预判行), 跟第 4 条不打架
+                GAP_SCOPE=(f"，外加往漏记文件 {gap} 里每条下面加预判行（那个文件别的一个字不动）" if gap else ""),
+                WRITE_SET=("这两本和那个漏记文件" if gap else "这两本"),
                 BOOK_STATE=("这两本是刚自动建的空本，格式照本子开头那段说明写" if auto else "这两本是对方自己的，格式照它已有的写，不要改格式、不要另起新格式"))
 
 
@@ -269,11 +275,14 @@ def audit_permission_args(session_file, books, wd):
         allow += [f"Read({r})" for r in _rule_paths(session_file)]
     if wd:
         allow += [f"Read({r}/**)" for r in _rule_paths(wd)]
-    for p in (books.get("todo"), books.get("done")):
+    for p in (books.get("todo"), books.get("done"), books.get("gap")):      # gap = 程序追加的漏记文件(0.2.10: 兵只许往每条下面加建议处置行)
         if p:
             for r in _rule_paths(p):
                 allow += [f"Read({r})", f"Edit({r})"]
     return ["--tools", "Read,Grep,Glob,Edit,Write", "--permission-mode", "dontAsk", "--allowedTools", *allow]
+
+
+MODEL_UNKNOWN_MARKS = ("unrecognized_model", "isn't described by this version's model catalog", "model not found", "There's an issue with the selected model")
 
 
 def audit_argv_env(cfg, base_env=None, *, session_file=None, books=None, wd=None):
@@ -335,25 +344,26 @@ class Outbox:
                     still = False
                 if not still:
                     self.items.remove(o)
-                    self.log(f"纸条前提已不成立, 撤下没递: {o['text'][:40]}…")
+                    self.log(f"纸条前提已不成立, 撤下没递: {(o['text']() if callable(o['text']) else o['text'])[:40]}…")
                     self._call(o.get("drop"))
                     continue
-            ok = False
+            ok, txt = False, ""
             try:
-                ok = bool(self.say(o["text"]))
+                txt = o["text"]() if callable(o["text"]) else o["text"]
+                ok = bool(self.say(txt))
             except Exception as ex:
                 self.log(f"纸条递送出错 {type(ex).__name__}: {ex}")
             if ok:
                 self.items.remove(o)
                 self.hold_until = max(self.hold_until, t + AFTER_SAY_S)
-                self.log(f"递了纸条: {o['text'][:40]}…")
+                self.log(f"递了纸条: {txt[:40]}…")
                 self._call(o.get("sent"))
                 break                      # 一张递进去窗要开一轮, 下一张等它说完
             o["tries"] += 1
             o["at"] = t + o["retry"]
             if o["tries"] >= o["max"]:
                 self.items.remove(o)
-                self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {o['text'][:60]}")
+                self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {str(txt)[:60]}")
                 self._call(o.get("drop"))
             break
 
@@ -381,6 +391,7 @@ class Auditor:
         self.finished = False
         self.result = None
         self.lock_fd = None
+        self.bound = None          # 0.2.10 R2: 核过的范围 {"human": 起兵时最后一句对方的话, "books": 收工放锁前各本的样子}
         self.lock_wait_since = None
         self.lock_told = False
 
@@ -461,14 +472,14 @@ class Auditor:
             except FileExistsError:
                 k += 1
                 wd = f"{base}_{k}"
-        for src, nm in ((self.books["todo"], "待办_before.md"), (self.books.get("done"), "完结_before.md")):
+        for src, nm in ((self.books["todo"], "待办_before.md"), (self.books.get("done"), "完结_before.md"), (self.books.get("gap"), "漏记_before.md")):
             if src and os.path.isfile(src):
                 with open(src, "rb") as f, open(os.path.join(wd, nm), "wb") as g:
                     g.write(f.read())
         with open(cfg.get("audit_prompt") or PROMPT_FILE, encoding="utf-8") as f:
             tpl = f.read()
         prompt = build_prompt(tpl, todo=self.books["todo"], done=self.books.get("done"), session_file=self.path, workdir=wd,
-                              since_iso=self.since_iso, name=self.name, auto=self.books["auto"])
+                              since_iso=self.since_iso, name=self.name, auto=self.books["auto"], gap=self.books.get("gap"))
         pp, rp, ep = (os.path.join(wd, x) for x in ("prompt.txt", "result.md", "err.txt"))
         with open(pp, "w", encoding="utf-8") as f:
             f.write(prompt)
@@ -484,24 +495,58 @@ class Auditor:
         self.reason = reason
         self.spawned = True
         self.au = {"wd": wd, "result": rp, "err": ep, "t0": self.now(), "kill_at": None}
+        self.pp, self.argv, self.env = pp, argv, env
+        self.fell_back = False
+        self.bound = {"human": vb_cycle.human_bound(self.path)}     # 0.2.10 R2: 起兵前封上界, 兵至少读到这里; 后来的话不算它核过
         try:
-            fin, fout, ferr = open(pp, "rb"), open(rp, "wb"), open(ep, "wb")
-            try:
-                self.proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd=wd,
-                                             env=env, start_new_session=True,
-                                             pass_fds=tuple(self.lock_fd or ()))
-            finally:
-                fin.close(); fout.close(); ferr.close()
+            self._spawn()
         except OSError as ex:
             self.finish_fail(f"没起成：{type(ex).__name__}")
             return
         push_human(self.sid, f"【呼吸·核账】已起兵查漏（工地 {wd}），他收完之前先不接回。")
 
+    def _spawn(self):
+        fin, fout, ferr = open(self.pp, "rb"), open(self.au["result"], "wb"), open(self.au["err"], "wb")
+        try:
+            self.proc = subprocess.Popen(self.argv, stdin=fin, stdout=fout, stderr=ferr, cwd=self.au["wd"],
+                                         env=self.env, start_new_session=True,
+                                         pass_fds=tuple(self.lock_fd or ()))
+        finally:
+            fin.close(); fout.close(); ferr.close()
+
+    def _model_unknown(self):
+        """兵的 stderr 说"这个模型号我不认"(旧版 CC 不认 audit_model_id)."""
+        try:
+            with open(self.au["err"], encoding="utf-8", errors="replace") as f:
+                e = f.read(20000)
+        except OSError:
+            return False
+        return any(k in e for k in MODEL_UNKNOWN_MARKS)
+
+    def _retry_builtin_sonnet(self):
+        """起兵失败又是模型不认: 去掉 ANTHROPIC_DEFAULT_SONNET_MODEL 重起一回, 用这版 CC 自带的 sonnet 别名. 起成返回 True."""
+        if self.fell_back or "ANTHROPIC_DEFAULT_SONNET_MODEL" not in (self.env or {}):
+            return False
+        if not self._model_unknown():
+            return False
+        self.fell_back = True
+        bad = self.env.pop("ANTHROPIC_DEFAULT_SONNET_MODEL")
+        self.log(f"核账兵不认模型 {bad}, 去掉 ANTHROPIC_DEFAULT_SONNET_MODEL 重起一回(退到本版自带 Sonnet)")
+        try:
+            self._spawn()
+        except OSError:
+            return False
+        self.au["t0"] = self.now()
+        self.au["kill_at"] = None
+        return True
+
     def finish_ok(self, text):
+        if isinstance(self.bound, dict):        # 0.2.10 R2: 还握着锁时记下兵改完的各本(放锁以后别的写手才进得来)
+            self.bound["books"] = vb_cycle.books_state([self.books.get("todo"), self.books.get("done"), self.books.get("gap")])
         self._release_lock()
         self.finished = True
         self.result = {"ok": True, "text": text}
-        self.note("audit_back", summary=summarize(text), path=self.au["result"])
+        self.note("audit_back", summary=summarize(text) + ("（退到了本版自带 Sonnet）" if self.fell_back else ""), path=self.au["result"])
 
     def finish_fail(self, why):
         self._release_lock()
@@ -534,7 +579,13 @@ class Auditor:
             why = f"退出码 {rc}"
         elif not text.strip():
             why = "收工了但交回单是空的"
+        if why and self._retry_builtin_sonnet():
+            return
         self.log(f"核账兵收工 rc={rc} {t - self.au['t0']:.0f}s " + (f"失败: {why}" if why else "ok"))
+        if self.fell_back:
+            why = f"{why}（已退到本版自带 Sonnet 重起过一回）" if why else None
+            if not why:
+                text = "（核账兵退到了本版自带 Sonnet）\n" + text
         self.finish_fail(why) if why else self.finish_ok(text)
 
     # —— 每几秒一次 ——

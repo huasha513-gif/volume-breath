@@ -66,6 +66,35 @@ def human_text(d):
     return t
 
 
+def last_human(path):
+    """0.2.10 R2: 会话文件里最后一句对方的话(human_text 认的那种) → [uuid, timestamp 原文]; 没有/读不到 → None.
+    从尾巴往前按窗口放大着找(大会话文件不整份读)."""
+    try:
+        size = os.path.getsize(path)
+    except (OSError, TypeError):
+        return None
+    for window in (300_000, 4_000_000, 40_000_000, None):
+        with open(path, "rb") as f:
+            start = 0 if window is None else max(0, size - window)
+            f.seek(start)
+            data = f.read()
+        lines = data.split(b"\n")
+        if start > 0:
+            lines = lines[1:]
+        for raw in reversed(lines):
+            if b'"user"' not in raw:
+                continue
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            if human_text(d) is not None:
+                return [d.get("uuid"), d.get("timestamp")]
+        if start == 0:
+            break
+    return None
+
+
 def _ts(d):
     try:
         return datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()

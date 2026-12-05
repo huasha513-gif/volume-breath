@@ -10,6 +10,8 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS = {
     "trigger_tokens": 850000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
     "fallback_tokens": 900000,       # 兜底线: 用量到这儿、对方还没放行, 再递一张兜底纸条(窗自己把待办捋全、没问题就放行); 设成 0 = 不发
+    "graft_cap": None,               # 0.2.10: 接回后上下文的目标上限(留下的原话 + 回忆块 + 新贴的开场包); None = 回忆块+开场包+1.25×keep_raw 自动推
+    "post_graft_quiet_s": 600,       # 0.2.10: 刚接回成功的这么多秒里, 钩子不再触发同一窗的呼吸(0 = 不设); 接回后用量仍在触发线附近时防连环呼吸
     "keep_raw": 300000,              # 切点之后原话保留多少 token(换算后的估值)
     "model": None,                   # 写卷用的模型; None=用会话文件里最近一次的模型
     "write_effort": "high",
