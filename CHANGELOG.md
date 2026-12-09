@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.12
+- Small windows (~200K) no longer get pushed into the wall by reading the whole todo book while breathing (seen on a 262K window: breathing started at 210K, the start note led it to read the whole todo book, +40K in 8 minutes, hit the wall, was grafted by force, and the other party received nothing; big windows do not hit the wall but burn tens of thousands of tokens for nothing):
+  - The start notes (`start_audit` / `start_plain`) now say: do not read the whole todo book, look only at the few most urgent items, patch a few lines; the audit worker reads the whole book. Two old phrases dropped to keep the length budget ("only write a new volume" merged into "old volumes untouched"; the fallback sentence shortened; and "the ~10 seconds of the graft do not need the other party present") - add one, remove one, still within `limits.json`.
+- When the graft was forced (force line or the wall), the note delivered after the graft (`【呼吸·完成】`) is now preceded by a one-line `forced_back` note: "that was a forced graft because the line was hit; the other party may not have seen you say you were breathing; say so yourself first thing after coming back". The plugin only hands the note to the window itself, it never speaks for it. Normal released grafts are unchanged.
+- Tests: `tests/test_notes_0212.py`.
+
 ## 0.2.11
 - Hitting the wall (seen on a 262144-token window: the plugin thought usage was still under the fallback line while the window had already hit Claude Code's own context limit, could not speak or release, and the plugin waited forever):
   - Usage is now counted the way Claude Code counts it: input plus the last turn's output (`vb_session.last_usage` adds `output_tokens`). Long-thinking windows write 10-20k per turn, which used to be missed. Cut-point accounting is unchanged (it measures input context).

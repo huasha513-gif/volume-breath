@@ -17,6 +17,7 @@ KINDS = {
     "start_plain": "到点、后台开始写(没有派兵查漏的窗: 同上, 少了报整理好了这一步)",
     "graft_soon": "放行了、马上要接(请停在空闲)",
     "done": "接回并核过了",
+    "forced_back": "撞线/撞墙被直接接回的, 接回后附在【呼吸·完成】前面(提醒窗第一句先自己跟对方说一声)",
     "fail": "这回停了",
     "fallback": "过了兜底线、人还没放行",
     "reach1": "找人第一步(报整理好了后 15 分钟对方没说话)",
@@ -30,7 +31,7 @@ KINDS = {
     "gap": "接回后对账有漏记",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
+ONE_LINE = ("forced_back", "reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
 
 

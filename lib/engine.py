@@ -602,7 +602,8 @@ class Engine(Run):
     def deliver_done(self):
         """接回后递【呼吸·完成】纸条让窗自己开口, 再等它说完(最多 wait_reply_s); 之后清掉放行信号."""
         try:
-            self.outbox.put(self.graft_text("done", gap=self.gap_note(True)), tries=120, retry_s=3.0)
+            lead = vb_notes.render("forced_back", None) if getattr(self, "forced", None) else ""   # 0.2.12: 撞线直接接回的, 窗可能没来得及跟对方说要呼吸
+            self.outbox.put(lead + self.graft_text("done", gap=self.gap_note(True)), tries=120, retry_s=3.0)
             t0 = time.time()
             while self.outbox.items and time.time() - t0 < 360:
                 self.outbox.flush()
