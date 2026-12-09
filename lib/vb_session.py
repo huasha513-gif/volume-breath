@@ -8,7 +8,7 @@ NOTE_PREFIXES = ("【呼吸·", "【系统·")
 
 
 def last_usage(path):
-    """会话文件尾部最近一轮实际送入的 token 数; 之后又有分界线(压过了, 还没新用量) 或读不到 → None."""
+    """会话文件尾部最近一轮的用量(送入的 + 那一轮写出来的, 0.2.11); 之后又有分界线(压过了, 还没新用量) 或读不到 → None."""
     try:
         size = os.path.getsize(path)
     except OSError:
@@ -41,7 +41,9 @@ def last_usage(path):
             us = m.get("usage") or {}
             tot = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
             if tot > 0:
-                return tot
+                # 0.2.11: 加上这一轮写出来的(思考+回话)。下一次真请求要把它们一起送进去, CC 撞墙也是这么算的;
+                # 只算送入的会少算一两万, 长思考的窗算着"没到线"其实已经过了。
+                return tot + (us.get("output_tokens", 0) or 0)
         if start == 0:
             break
     return None

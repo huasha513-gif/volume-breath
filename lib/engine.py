@@ -29,6 +29,8 @@ import vb_cycle  # noqa: E402
 from vb_session import HumanWatch, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
+WALL_RE = re.compile(r"Context limit reached")   # 0.2.11: CC 撞墙时屏上的字
+
 
 # ───────────────────────── 状态文件 ─────────────────────────
 def state_dir(create=True):
@@ -101,6 +103,7 @@ def apply_core_config(cfg):
     core.CUT_TIERS = bool(cfg.get("cut_tiers", True))
     core.IMAGE_COUNT = cfg.get("image_count") or "fixed"
     core.set_dialect(core.Dialect(stamped=bool(cfg.get("human_lines_stamped", False))))
+    core.set_her_sources(cfg.get("her_names"), cfg.get("her_call_tools"))
 
 
 # ───────────────────────── 引擎 ─────────────────────────
@@ -140,6 +143,7 @@ class Engine(Run):
             self.st(block_chars=len(self.block), block_info=self.block_info)
             self.wait_and_graft()
             self.after_graft()
+            self.drain_audit()
             self.log("呼吸完成")
             return 0
         except Stop as e:
@@ -368,10 +372,42 @@ class Engine(Run):
             self.outbox.put(vb_notes.render("fallback", None, tokens=use, ready=self.tool_cmd("ready")))
             self.log(f"用量 {use} 到了兜底线 {fb}, 还没放行: 递兜底纸条")
 
+    def force_line(self):
+        """0.2.11 强制线: force_tokens; 没配 = 跟兜底线一样; 0 = 不设(只看撞墙)."""
+        ft = self.cfg.get("force_tokens")
+        if ft is None:
+            ft = self.cfg.get("fallback_tokens")
+        return int(ft or 0)
+
+    def pane_hit_wall(self):
+        """窗里是不是出现了 CC 的 "Context limit reached"(撞墙了: 窗说不了话, 也给不了放行信号). 读不到屏就当没有."""
+        try:
+            r = tmux("capture-pane", "-p", "-t", self.pane)
+        except Exception:
+            return False
+        if getattr(r, "returncode", 1) != 0:
+            return False
+        return WALL_RE.search(r.stdout or "") is not None
+
+    def force_due(self, now):
+        """到没到强制接回: 用量到强制线, 或窗撞了墙 → (True, 缘由). 每 10 秒看一回."""
+        if now - getattr(self, "_force_checked", 0.0) < 10:
+            return False, ""
+        self._force_checked = now
+        ft = self.force_line()
+        use = last_usage(self.path)
+        if vb_flow.line_due(use, ft):
+            return True, f"用量 {use} 到了强制线 {ft}"
+        if self.pane_hit_wall():
+            return True, "窗里出现了 Context limit reached(撞墙了, 窗说不了话也给不了放行)"
+        return False, ""
+
     def wait_both(self):
-        """等 回忆写好 + 核账兵交回 + 放行; 期间递找人纸条、兜底纸条. 没有等待上限(只认放行才接)."""
+        """等 回忆写好 + 核账兵交回 + 放行; 期间递找人纸条、兜底纸条.
+        0.2.11: 回忆写好以后, 用量到强制线(force_tokens)或窗撞了 CC 的墙, 不再等放行和核账兵, 直接往下走; 核账兵照跑, 接回后交回照递给窗."""
         reach = vb_flow.Reach(steps=(float(self.cfg["reach_text_s"]), float(self.cfg["reach_call_s"])))
         self.fork_ready, self.fb_noted, self.fb_checked = False, False, 0.0
+        self.forced = None
         last_note = 0.0
         while True:
             if self.window_compacted():
@@ -390,6 +426,14 @@ class Engine(Run):
             if self.fork_ready and rel and not hold:
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")
                 return
+            fd = getattr(self, "force_due", None)
+            if self.fork_ready and fd is not None:
+                due, why = fd(now)
+                if due:
+                    self.forced = why
+                    self.st(forced=why, forced_at=now)
+                    self.log(f"{why}: 不等放行{'和核账兵' if hold else ''}, 直接往下接回(核账兵照跑, 交回后照递给窗)")
+                    return
             if not rel:
                 self.reach_step(reach, now)
                 self.fallback_step(now)
@@ -579,6 +623,30 @@ class Engine(Run):
         except Exception as ex:
             self.log(f"递完成纸条出错 {type(ex).__name__}: {ex}(不拦呼吸)")
         vb_audit.clear_signals(self.sid)
+
+    def drain_audit(self):
+        """0.2.11: 强制接回时核账兵可能还没收工: 接回后接着等它(最多 audit_timeout), 交回/没跑成的纸条照递给窗."""
+        aud = getattr(self, "auditor", None)
+        if aud is None or getattr(aud, "finished", True):
+            return
+        limit = float(self.cfg.get("audit_timeout") or 3600) + 120
+        t0 = time.time()
+        if getattr(aud, "proc", None) is None and hasattr(aud, "start"):
+            # 强制接回时窗可能还没报"整理好了", 兵还没起: 接回后替窗起兵, 照常查漏、交回
+            try:
+                if aud.start("强制接回后替窗起兵"):
+                    vb_audit.mark_reported(self.sid)
+            except Exception as ex:
+                self.log(f"强制接回后起核账兵出错 {type(ex).__name__}: {ex}(不拦)")
+                return
+        self.log("接回了, 核账兵还没收工: 接着等它, 交回后递给窗")
+        while time.time() - t0 < limit:
+            self.audit_hold()
+            if getattr(self.auditor, "finished", False) and not self.outbox.pending():
+                self.log("核账兵交回已递给窗")
+                return
+            time.sleep(5)
+        self.log("等核账兵超时, 不再等")
 
     def after_graft(self):
         try:

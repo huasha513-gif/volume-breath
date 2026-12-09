@@ -226,6 +226,8 @@ def _lean(d, idx):
     if _is_human(d):
         r["human"] = True
         r["text"] = _text_of(d)[:300]
+    elif d.get("type") == "user" and (d.get("origin") or {}).get("kind") == "task-notification":
+        r["hc"] = True             # 通话结果可能包在任务通知里(she said 在里头); 真是不是对方的话, her_said 再认
     if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
         r["cm"] = d.get("compactMetadata") or {}
         r["lpar"] = d.get("logicalParentUuid")
@@ -249,6 +251,7 @@ class Session:
         """extra: 试跑用, 当作已经追加在文件末尾的几行一起解析(文件本身不动)."""
         self.path = path
         self.recs, self.order, self.offset, self.lines = {}, [], 0, 0
+        self.tool_names = {}       # tool_use_id → 工具键(只记 mcp__ 开头的, 如 "ringback-video/vc_converse"); 认通话里对方说的话用
         self.extra, self.extra_base = extra, None
         self.read_more()
         if extra:
@@ -267,10 +270,25 @@ class Session:
         d = json.loads(raw)
         if d.get("type") in TRANSCRIPT_TYPES and d.get("uuid") and not d.get("isSidechain"):
             r = _lean(d, i)
+            self._note_tools(d, r)
             r["off"], r["len"] = off, len(raw)
             self.recs[r["uuid"]] = r
             self.order.append(r["uuid"])
             new.append(r)
+
+    def _note_tools(self, d, r):
+        """assistant 记录里的 mcp 工具调用记下 id→工具键; user 记录里的 tool_result 对上名字, 记在 r["tools"](her_said 靠它认通话结果)."""
+        c = (d.get("message") or {}).get("content")
+        if not isinstance(c, list):
+            return
+        if d.get("type") == "assistant":
+            for b in c:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name") or "").startswith("mcp__"):
+                    self.tool_names[b.get("id")] = tool_key(b["name"])
+        elif d.get("type") == "user":
+            names = [self.tool_names.get(b.get("tool_use_id")) for b in c if isinstance(b, dict) and b.get("type") == "tool_result"]
+            if any(names):
+                r["tools"] = names       # 跟这条记录里的 tool_result 块一一对上(没认出名字的是 None)
 
     def read_more(self):
         new = []
@@ -316,10 +334,14 @@ class Session:
         r = self.recs[u]
         if self.extra_base is not None and r["off"] >= self.extra_base:
             a = r["off"] - self.extra_base
-            return json.loads(self.extra[a:a + r["len"]])
-        with open(self.path, "rb") as f:
-            f.seek(r["off"])
-            return json.loads(f.read(r["len"]))
+            d = json.loads(self.extra[a:a + r["len"]])
+        else:
+            with open(self.path, "rb") as f:
+                f.seek(r["off"])
+                d = json.loads(f.read(r["len"]))
+        if r.get("tools"):
+            d["_tools"] = r["tools"]
+        return d
 
     def raw_sha(self, uuids):
         """这几条原话(按给的顺序)原样字节的 sha256."""
@@ -1095,10 +1117,123 @@ def unwrap(t):
     return PASTE_RE.sub("", t).strip()
 
 
+HER_NAMES = ()          # 群帖里对方的显示名(配置 her_names); 空 = 不特别认群帖(旧行为)
+HER_CALL_TOOLS = ()     # 通话工具键(配置 her_call_tools, 写法 "服务名/工具名", 如 "ringback-video/vc_converse"); 空 = 不认通话里的话
+GROUP_HEAD_RE = re.compile(r"^💬\s*【[^】\n]*】\s*([^\n]*?)\s*说\s*[:：]\s*\n(?:mid:[^\n]*\n)?", re.M)
+GROUP_TAIL_RE = re.compile(r"\n回帖\s*[:：].*\Z", re.S)
+CALL_REPLY_RE = re.compile(r'(?:User replied|She said|she said)\s*:?\s*"(.*)"', re.S)
+CALL_TALKOVER_RE = re.compile(r'talked over you with\s*:?\s*"(.*?)"(?=\s*(?:\.\s|\.?$|\s[A-Z]))', re.S)
+TASK_SUMMARY_RE = re.compile(r"\(([^()\s]+/[^()\s]+)\)\s*completed")
+TASK_RESULT_RE = re.compile(r"<result>\s*(.*?)\s*</result>", re.S)
+
+
+def tool_key(name):
+    """mcp__ringback-video__vc_converse → ringback-video/vc_converse."""
+    n = name[5:] if name.startswith("mcp__") else name
+    return n.replace("__", "/", 1)
+
+
+def set_her_sources(names=(), tools=()):
+    """配置 her_names / her_call_tools(装内核的地方调一次)."""
+    global HER_NAMES, HER_CALL_TOOLS
+    HER_NAMES = tuple(n for n in (names or ()) if n)
+    HER_CALL_TOOLS = tuple(tool_key(t) for t in (tools or ()) if t)
+
+
+def _local_said(ts, t):
+    loc = local_dt(ts)
+    if loc is None or not t:
+        return None
+    return loc.strftime("%Y-%m-%d %H:%M"), loc.strftime("%Y-%m-%d %H:%M:%S"), t
+
+
+def _unwrap_result(x):
+    """电话工具的结果有的外面包一层 JSON: {"result": "…"}; 拆开返回里面的字符串."""
+    x = x.strip()
+    if x.startswith("{") and '"result"' in x[:20]:
+        try:
+            v = json.loads(x)
+        except ValueError:
+            return x
+        if isinstance(v, dict) and isinstance(v.get("result"), str):
+            return v["result"]
+    return x
+
+
+_NOT_HER_RE = re.compile(r"^\s*(\[[^\]]*\]\s*$|MCP tool .* still running)", re.S)
+
+
+def _call_reply(text, key=""):
+    """一条电话工具结果里对方说的话. 先认 User replied/She said "…" 和对方插话的 The user talked over you with "…";
+    都没有时, listen 类工具(工具键以 /listen 或 /vc_listen 结尾)整段就是对方的话, 但 [SILENCE] [NO ANSWER] [unclear] 一类方括号标记和报错不算."""
+    text = _unwrap_result(text or "")
+    m = CALL_REPLY_RE.search(text) or CALL_TALKOVER_RE.search(text)
+    if m:
+        got = m.group(1).strip()
+    elif key.endswith(("/listen", "/vc_listen")) and text and not text.startswith(("[", "Error", "INTERRUPTED")):
+        got = text.strip()
+    else:
+        return None
+    if not got or _NOT_HER_RE.match(got):          # 整段方括号标记([unclear] 等)、后台"还在跑"提示不是对方的话
+        return None
+    return got
+
+
+def _her_call(d):
+    """通话里对方说的话(电话工具的结果, 或包在任务通知里的那种); 不是返回 None. 我在电话里说的(tool_use 的 text 参数)不会走到这里."""
+    if not HER_CALL_TOOLS or d.get("type") != "user":
+        return None
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        names = d.get("_tools") or []
+        blocks = [b for b in c if isinstance(b, dict) and b.get("type") == "tool_result"]
+        for b, n in zip(blocks, names):
+            if n not in HER_CALL_TOOLS:
+                continue
+            x = b.get("content")
+            x = x if isinstance(x, str) else " ".join(y.get("text", "") for y in (x or []) if isinstance(y, dict))
+            got = _call_reply(x, n)
+            if got:
+                return got
+        return None
+    if isinstance(c, str) and (d.get("origin") or {}).get("kind") == "task-notification":
+        m = TASK_SUMMARY_RE.search(c)
+        if not m or m.group(1) not in HER_CALL_TOOLS:
+            return None
+        r = TASK_RESULT_RE.search(c)
+        return _call_reply(r.group(1) if r else c, m.group(1))
+    return None
+
+
+def _her_group(t, ts):
+    """群帖送进窗的那种(一条记录里可能打包好几个帖): 按帖头切开逐帖认, 发帖人是对方(配置 her_names)的那几段才算对方的话,
+    去掉抬头、mid 行、每帖尾部"回帖: …"命令. 返回 (本地分钟, 带秒时刻, 正文)、"other"(帖都是别人的)或 None(不是群帖/没配)."""
+    if not HER_NAMES or not t.startswith("💬"):
+        return None
+    heads = list(GROUP_HEAD_RE.finditer(t))
+    if not heads or heads[0].start() != 0:
+        return None
+    mine = []
+    for i, m in enumerate(heads):
+        if m.group(1).strip() not in HER_NAMES:
+            continue
+        seg = t[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(t)]
+        body = GROUP_TAIL_RE.sub("", seg).strip()
+        if body:
+            mine.append(body)
+    if not mine:
+        return "other"
+    return _local_said(ts, "\n\n".join(mine))
+
+
 def her_said(d):
     """一条记录若是对方说的话, 返回 (本地分钟, 带秒的行首时刻, 正文); 不是返回 None.
-    对方的话两种进窗: 普通的 user 记录; 我正在干活时对方插进来的, 记成 attachment(type=queued_command, humanTurn).
-    (只认 user 那种会把对方插进来的话整句漏掉.)"""
+    对方的话几种进窗: 普通的 user 记录; 我正在干活时对方插进来的, 记成 attachment(type=queued_command, humanTurn);
+    (配置了 her_names / her_call_tools 才有)对方在群里发的帖(去抬头和回帖命令)、对方在电话里说的(电话工具结果里引号那段).
+    (只认 user 那种会把对方插进来的话整句漏掉; 群帖和电话里的话不认会被判成找不到.)"""
+    call = _her_call(d)
+    if call:
+        return _local_said(d.get("timestamp"), call)
     if d.get("type") == "user":
         if not _is_human(d):
             return None
@@ -1112,6 +1247,11 @@ def her_said(d):
         t = unwrap(a["prompt"].strip())
     else:
         return None
+    g = _her_group(t, d.get("timestamp"))
+    if g == "other":
+        return None
+    if g:
+        return g
     hs = DIALECT.said(t, d.get("timestamp"))
     return (hs[0], hs[1], hs[2]) + ((hs[3],) if hs[3] else ()) if hs else None
 
@@ -1189,6 +1329,12 @@ def build_material(sess, uu):
             last_ts = ts
             continue
         if isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+            hs = her_said(d) if r.get("tools") else None
+            if hs:
+                flush_tools(last_ts or ts)
+                lines.append(f"[{hs[1]}] 对方（电话里说的）：{hs[2]}")
+                her.append((hs[0], hs[2]))
+                last_ts = ts
             continue
         t = unwrap(_text_of(d).strip())
         if not t:
@@ -1212,7 +1358,7 @@ def her_corpus_from(sess, uuids):
     out = []
     for u in uuids:
         r = sess.recs.get(u)
-        if not r or not (r.get("human") or r["type"] == "attachment"):
+        if not r or not (r.get("human") or r.get("hc") or r.get("tools") or r["type"] == "attachment"):
             continue
         hs = her_said(sess.record(u))
         if hs:
@@ -2187,6 +2333,9 @@ def origin_index(sess, uu):
                     out.append((line, ts, "mine", norm(b["text"].strip())))
             continue
         if isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+            hs = her_said(d) if r.get("tools") else None
+            if hs:
+                out.append((line, hs[1], "her", norm(hs[2])))
             continue
         t = unwrap(_text_of(d).strip())
         if not t:

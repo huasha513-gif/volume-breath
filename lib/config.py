@@ -8,8 +8,9 @@ import sys
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DEFAULTS = {
-    "trigger_tokens": 850000,        # 会话上下文(最近一轮实际送入的 token)到这个数就开始呼吸
+    "trigger_tokens": 850000,        # 会话上下文(最近一轮实际送入的 token + 那一轮写出来的 token, 0.2.11 起跟 CC 一样算)到这个数就开始呼吸
     "fallback_tokens": 900000,       # 兜底线: 用量到这儿、对方还没放行, 再递一张兜底纸条(窗自己把待办捋全、没问题就放行); 设成 0 = 不发
+    "force_tokens": None,            # 0.2.11: 强制线: 回忆写好后用量到这儿(或窗里出现 "Context limit reached"), 不再等放行和核账兵, 直接接回(核账兵照跑, 交回照递); None = 跟 fallback_tokens 一样; 0 = 不设(只看撞墙)
     "graft_cap": None,               # 0.2.10: 接回后上下文的目标上限(留下的原话 + 回忆块 + 新贴的开场包); None = 回忆块+开场包+1.25×keep_raw 自动推
     "post_graft_quiet_s": 600,       # 0.2.10: 刚接回成功的这么多秒里, 钩子不再触发同一窗的呼吸(0 = 不设); 接回后用量仍在触发线附近时防连环呼吸
     "keep_raw": 300000,              # 切点之后原话保留多少 token(换算后的估值)
@@ -64,6 +65,8 @@ DEFAULTS = {
     "cut_tiers": True,               # 选不出理想切点时的四档兜底(多留不超 1.5 倍 → 少留不低于 0.4 倍 → 多留到 2.5 倍 → 停)
     "image_count": "fixed",          # 图怎么估: "fixed"=一张固定 4000 字; "by_size"=按宽高
     "human_lines_stamped": False,    # True: 只有行首带 [年-月-日 时:分] 的才算人的话(别的进程也往这个窗里打字、而人的话都带这个头的环境用)
+    "her_names": [],                 # 0.2.11: 群帖送进窗时, 发帖人写的显示名是这些的才算对方的话(去掉抬头/mid/回帖命令); 空 = 不特别认
+    "her_call_tools": [],            # 0.2.11: 对方在电话里说的话来自哪些工具的结果(写法 "服务名/工具名", 如 "ringback-video/vc_converse"; 结果里 User replied:/She said: "…" 引号那段算对方的话); 空 = 不认
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.11
+- Hitting the wall (seen on a 262144-token window: the plugin thought usage was still under the fallback line while the window had already hit Claude Code's own context limit, could not speak or release, and the plugin waited forever):
+  - Usage is now counted the way Claude Code counts it: input plus the last turn's output (`vb_session.last_usage` adds `output_tokens`). Long-thinking windows write 10-20k per turn, which used to be missed. Cut-point accounting is unchanged (it measures input context).
+  - New `force_tokens` (default: same as `fallback_tokens`; 0 = wall only): once the volume is written, if usage reaches this line or the window shows `Context limit reached`, the plugin stops waiting for release and the audit worker and grafts when the window is idle. The audit worker keeps running; after the graft the plugin keeps waiting for it and delivers its hand-back (or failure) note to the window. `/volume-breath:doctor` checks the force line.
+  - README: suggested numbers for 200K windows (the wall is roughly 92% of the window; trigger about 80%, fallback/force about 88%; estimates) and a note to leave room for the minutes spent writing and auditing.
+  - Tests: `tests/test_force_0211.py`.
+- Recognising the other party's words from two more routes (both switches default to empty = old behaviour, nothing changes if you have no group chat or phone tools; before, these words were judged "not found" and the volume check failed):
+  - Group-chat posts delivered into the window whose poster is the other party (`her_names`, e.g. `["someone"]`): the `💬 【group】name 说:` header, `mid:` line and trailing reply command are stripped and the body counts, timestamp from the record; other posters do not count; a record bundling several posts is split per post.
+  - What the other party said on a call (`her_call_tools`, written "server/tool", e.g. `"ringback-voice/converse"`): the quoted part of `User replied: "…"` / `She said: "…"` in those tools' results (also inside `<task-notification>` whose summary names the same tool), talk-over `The user talked over you with: "…"`, and whole `listen`-style results; bracket markers like `[SILENCE]`, errors, INTERRUPTED and "still running" notices do not count; a `{"result": "…"}` wrapper is unwrapped first. What the window itself said on the call does not count.
+  - `Session` keeps tool_use id → tool name; `her_said` / `build_material` / `origin_index` / `her_corpus_from` know both routes; new `core.set_her_sources(names, tools)`, called by `engine.apply_core_config`. Tests: `tests/test_her_sources.py`.
+
 ## 0.2.10
 - Public-review fixes (three boundary issues):
   - Note delivery only presses Enter when the whole input box is provably visible and is exactly what was typed. A note long enough to wrap past what the box can show is written in full to `notes/` under the state directory and only a short pointer line is typed. If what shows in the box does not match (someone else's text got in, or nothing landed), Enter is not pressed and the box is not cleared; the note is logged as "unclear" and not counted as delivered. `clear_draft` follows the same rule.

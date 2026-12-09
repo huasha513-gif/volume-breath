@@ -146,6 +146,16 @@ def check(cwd=None, env=None):
         out.append(("bad", f"trigger_tokens({tt}) 不比 keep_raw({kr}) 大多少, 呼吸压不下去; 触发线至少要比保留量高两成"))
     else:
         out.append(("ok", f"触发线 {tt} token, 保留原话 {kr} token"))
+    fb = cfg.get("fallback_tokens") or 0
+    ft = cfg.get("force_tokens")
+    ft = fb if ft is None else (ft or 0)
+    if ft and ft <= tt:
+        out.append(("bad", f"强制线 force_tokens({ft}) 不比触发线 {tt} 高: 一开始呼吸就会强制接回, 回忆还没写好也接不了; 强制线要比触发线高"))
+    elif ft:
+        out.append(("ok", f"强制线 {ft}: 回忆写好后用量到这儿(或屏上出现 Context limit reached)直接接回, 不等放行和核账兵"))
+    else:
+        out.append(("info", "没设强制线: 只在屏上出现 Context limit reached 时才强制接回"))
+    out.append(("info", "用量按 CC 的算法: 送入的 + 那一轮写出来的; 线要配在 CC 的墙以下(墙 ≈ 窗口 − 输出预留, 200k 窗大约 18 万上下, 以你自己窗里实际撞墙的数为准)"))
     gc = cfg.get("graft_cap")
     if gc:
         if gc >= core_near() * tt:
