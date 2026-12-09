@@ -14,13 +14,35 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
-import core  # noqa: E402
+import vb_load  # noqa: E402
+
+
+def _boot_core():
+    """0.2.13: 配了称呼(human_label 不是"对方")或内核常数(core_consts), 内核按这套装进来, 记成 core 模块, 别处 import core 拿到同一份;
+    都没配 = 原样的内核. 配置读不懂就退回原样(钩子不因配置坏掉)."""
+    try:
+        bc = cfgmod.load(None)
+    except Exception:
+        bc = {}
+    human = bc.get("human_label") or vb_load.DEFAULT_HUMAN
+    consts = bc.get("core_consts") or None
+    if human == vb_load.DEFAULT_HUMAN and not consts:
+        import core as plain
+        return plain
+    mod = vb_load.load_core(human=human, consts=consts)
+    sys.modules["core"] = mod
+    return mod
+
+
+core = _boot_core()
 import quiz as bq  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
@@ -104,6 +126,7 @@ def apply_core_config(cfg):
     core.IMAGE_COUNT = cfg.get("image_count") or "fixed"
     core.set_dialect(core.Dialect(stamped=bool(cfg.get("human_lines_stamped", False))))
     core.set_her_sources(cfg.get("her_names"), cfg.get("her_call_tools"))
+    vb_notes.HUMAN = cfg.get("human_label") or None
 
 
 # ───────────────────────── 引擎 ─────────────────────────
@@ -137,14 +160,17 @@ class Engine(Run):
             self.hw = HumanWatch(self.path)
             self.audit_begin()
             self.send_start_note()
+            self.notify("开始", "开始呼吸了。")
             self.start_write()
             self.wait_both()
             self.assemble_block()
             self.st(block_chars=len(self.block), block_info=self.block_info)
             self.wait_and_graft()
             self.after_graft()
+            self.notify("接回成功", "接回成功了。")
             self.drain_audit()
             self.log("呼吸完成")
+            self.notify_flush()
             return 0
         except Stop as e:
             self.fail(str(e))
@@ -152,6 +178,41 @@ class Engine(Run):
         except Exception as e:
             self.fail(f"脚本出错 {type(e).__name__}: {e}")
             raise
+
+    def notify(self, step, extra=""):
+        """0.2.13: 三步(开始 / 回忆写好 / 接回成功或没成)各按配置 notify_cmd 通知一次; 后台线程跑, 同一步只通知一回, 出错只记日志."""
+        cmd = self.cfg.get("notify_cmd")
+        if not cmd:
+            return False
+        try:
+            key = {"开始": "start", "回忆写好": "written", "接回成功": "result", "没成": "result"}.get(step, step)
+            told = self.__dict__.setdefault("_notified", set())
+            if key in told:
+                return False
+            told.add(key)
+            label = self.cfg.get("notify_label") or self.sid[:8]
+            text = f"【呼吸·{step}】{label}：{extra}run 目录 {self.dir}"
+            argv = [str(c).replace("{text}", text) for c in cmd]
+
+            def go():
+                try:
+                    r = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=180,
+                                       env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+                    self.log(f"通知({step}) rc={r.returncode}")
+                except Exception as ex:
+                    self.log(f"通知({step})没发出去 {type(ex).__name__}: {ex}(不拦呼吸)")
+            th = threading.Thread(target=go, daemon=True)
+            th.start()
+            self.__dict__.setdefault("_notify_threads", []).append(th)
+            return True
+        except Exception as ex:
+            self.log(f"通知({step})出错 {type(ex).__name__}: {ex}(不拦呼吸)")
+            return False
+
+    def notify_flush(self, timeout=180.0):
+        end = time.time() + timeout
+        for th in list(self.__dict__.get("_notify_threads", [])):
+            th.join(max(0.0, end - time.time()))
 
     def fail(self, why):
         self.log(f"呼吸停了: {why}")
@@ -161,7 +222,9 @@ class Engine(Run):
         except Exception:
             pass
         self.st(phase="failed", error=why, retry_after=time.time() + (3600 if self.blocked_final else 900), notified_fail=False)
+        self.notify("没成", f"停在半路：{why}。")
         self.fail_note(why)
+        self.notify_flush()
 
     def fail_note(self, why):
         """0.2.10: 开始纸条已经排进队/递出去了, 这回又没写成 → 补一张"回忆这回没写成、等下回"(同时把还没递出去的纸条尽量递掉). 出错只记日志."""
@@ -281,7 +344,7 @@ class Engine(Run):
             text = vb_notes.render("start_plain", None, **kw)
         if self.books and self.books.get("created"):      # 先说两本放哪, 再递开始纸条(不然窗照开始纸条记完了才知道有这两本)
             self.auditor.note("todo_auto", todo=self.books["todo"], done=self.books["done"])
-        text = vb_cycle.start_prefix(getattr(self, "cyc", None), self.p, audit_on=self.auditor is not None or vb_cycle.inherited(getattr(self, "cyc", None)), who="对方") + text
+        text = vb_cycle.start_prefix(getattr(self, "cyc", None), self.p, audit_on=self.auditor is not None or vb_cycle.inherited(getattr(self, "cyc", None)), who=self.cfg.get("human_label") or "对方") + text
         self.outbox.put(text, tries=360, retry_s=5.0)
 
     def audit_hold(self):
@@ -422,6 +485,7 @@ class Engine(Run):
                     self.auditor.ready_at = now
                 self.st(phase="ready", vol=self.new_vol, vol_chars=self.fork["chars"], ready_at=now)
                 self.log(f"回忆写好了(卷 {self.new_vol}), 等核账兵交回和放行")
+                self.notify("回忆写好", f"新卷（卷 {self.new_vol}）写好了。")
             rel = self.released()
             if self.fork_ready and rel and not hold:
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")

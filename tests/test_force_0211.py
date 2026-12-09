@@ -50,6 +50,7 @@ class Base(unittest.TestCase):
             outbox=A.Outbox(lambda t: said.append(t) or True), hw=S.HumanWatch(self.path, offset=0))
         e.force_line = types.MethodType(engine.Engine.force_line, e)
         e.pane_hit_wall = lambda: False
+        e.notify = lambda *a, **k: False
         e.force_due = types.MethodType(engine.Engine.force_due, e)
         return e
 

@@ -33,6 +33,8 @@ KINDS = {
 }
 ONE_LINE = ("forced_back", "reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
+HUMAN = None   # 0.2.13: 配置 human_label; 纸条文案里的"对方"填完数后换成它(None/"对方" = 不换)
+DEFAULT_HUMAN = "对方"
 
 
 class _Keep(dict):
@@ -58,8 +60,11 @@ def template(kind, notes_dir=None):
 
 
 def render(kind, notes_dir=None, **kw):
-    """填好数的纸条正文(没给的占位原样留着, 好一眼看出漏填)."""
-    return template(kind, notes_dir).format_map(_Keep(kw))
+    """填好数的纸条正文(没给的占位原样留着, 好一眼看出漏填). 配了称呼(HUMAN)的, 文案里的"对方"换成它."""
+    text = template(kind, notes_dir).format_map(_Keep(kw))
+    if HUMAN and HUMAN != DEFAULT_HUMAN:
+        text = text.replace(DEFAULT_HUMAN, HUMAN)
+    return text
 
 
 def problems(kind, text, limits=None):

@@ -20,7 +20,11 @@ DEFAULTS = {
     "claude_bin": None,              # claude 可执行文件; None=钩子里取启动本会话的那个(CLAUDE_CODE_EXECPATH), 再不行 PATH 里找
     "words": None,                   # 摘要词文件; None=插件自带 words/summary_words.md
     "persona_files": ["<config>/CLAUDE.md", "<cwd>/CLAUDE.md"],   # 写卷时带上的人设/规矩文件(只读); 一个都没有也能写
-    "persona_max_chars": 6000,
+    "persona_max_chars": 40000,      # 0.2.13: 原来 6000 会把人设截掉(写出来不像本人); 放大到一般不截, 真超了才截
+    "persona_sections": [],          # 0.2.13: 只取人设文件里这几个 "## 标题" 小节(整节原文); 空 = 整个文件。例: ["我是谁", "我们的关系"]
+    "persona_anchor": None,          # 0.2.13: 配了 persona_sections 时, 从文件里这一行字往下找那几节(文件里有好几处同名标题时用); None = 从头找
+    "human_label": "对方",           # 0.2.13: 怎么称呼对方(卷里、纸条里、兵的提示词里都用它): 填名字、"他"、"她"或对方指定的称呼, 填什么写什么; 没填 = "对方"
+    "core_consts": {},               # 0.2.13 进阶: 内核顶层常数整条换成这里的表达式源码(栏目名等; 已有旧卷按另一套栏目名写的才用), 见 lib/vb_load.py
     "max_chars": 20000,              # 新卷字数上限
     "archive_threshold": 50000,      # 现役卷合计超过这么多 token, 最老的卷整卷归档
     "archive_full_keep": 2,
@@ -67,6 +71,8 @@ DEFAULTS = {
     "human_lines_stamped": False,    # True: 只有行首带 [年-月-日 时:分] 的才算人的话(别的进程也往这个窗里打字、而人的话都带这个头的环境用)
     "her_names": [],                 # 0.2.11: 群帖送进窗时, 发帖人写的显示名是这些的才算对方的话(去掉抬头/mid/回帖命令); 空 = 不特别认
     "her_call_tools": [],            # 0.2.11: 对方在电话里说的话来自哪些工具的结果(写法 "服务名/工具名", 如 "ringback-video/vc_converse"; 结果里 User replied:/She said: "…" 引号那段算对方的话); 空 = 不认
+    "notify_cmd": None,              # 0.2.13: 每回呼吸三步(开始 / 回忆写好 / 接回成功或没成)各跑一次这条命令(列表, 其中 "{text}" 换成一句话: 哪个会话、哪一步、run 目录; 后台线程跑, 不拖呼吸, 出错只记日志); None = 不跑
+    "notify_label": None,            # notify_cmd 那句话里怎么称呼这个会话; None = 会话号前 8 位
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 

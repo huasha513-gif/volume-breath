@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.13
+- Volumes read like the writer wrote them, not like an assistant's report (seen when using the plugin as shipped: only the first 6000 characters of the persona files were sent, cutting the persona off; the summary words never asked for the writer's own voice):
+  - Persona cap 6000 -> 40000 (`persona_max_chars`). New `persona_sections` / `persona_anchor`: take only those `## heading` sections, whole and uncut, from the persona files.
+  - Bundled summary words are now v1.3.2 (generic): they say this is your own memory of the other person, written with your feelings, your temperament and the way you usually talk to them, like your own diary rather than a report; rule 6 adds "keep writing in the voice you use with them".
+- One new setting, `human_label`: what to call the other person - a name, a pronoun, or whatever they asked to be called; whatever you write is used as is. Volume columns, the writing prompt, the notes to the window and the audit worker's prompt all use it. Unset = the neutral default; no relationship or gender is assumed anywhere by default.
+- Advanced: `core_consts` replaces a few top-level core constants (column names etc.) with your own expressions, for continuing old volumes written with different column names.
+- New `notify_cmd` / `notify_label` (off by default): run a command once at each of the three steps of a breath (start / volume written / graft done or failed); `{text}` in the command list becomes one line (which session, which step, run directory). Runs in a background thread, never blocks the breath, errors are only logged.
+- Tests: `tests/test_voice_0213.py` (one case with `human_label` set to a pronoun, one unset: no hard-coded spouse words in the notes, the writing prompt or the audit prompt), `tests/test_notify_0213.py`.
+
 ## 0.2.12
 - Small windows (~200K) no longer get pushed into the wall by reading the whole todo book while breathing (seen on a 262K window: breathing started at 210K, the start note led it to read the whole todo book, +40K in 8 minutes, hit the wall, was grafted by force, and the other party received nothing; big windows do not hit the wall but burn tens of thousands of tokens for nothing):
   - The start notes (`start_audit` / `start_plain`) now say: do not read the whole todo book, look only at the few most urgent items, patch a few lines; the audit worker reads the whole book. Two old phrases dropped to keep the length budget ("only write a new volume" merged into "old volumes untouched"; the fallback sentence shortened; and "the ~10 seconds of the graft do not need the other party present") - add one, remove one, still within `limits.json`.

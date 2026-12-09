@@ -46,7 +46,7 @@ RETRY_WAIT = 120
 FIX_ROUNDS = 2
 TIME_SLACK_MIN = 15
 BANNED = ()                      # 禁词表(配置 banned_words 填; 出现就判红)
-PERSONA_MAX_CHARS = 6000
+PERSONA_MAX_CHARS = 40000
 LANDMARK_CHARS = 2500
 LANDMARK_SEED_SHARE = 0.8
 LANDMARK_MAX_LINES = 30
@@ -1093,16 +1093,36 @@ class Blocked(Stop):
     """直调被 API 拦下(或出错), 按对方的规矩重试完了还不行."""
 
 
-def persona_text(files, max_chars=PERSONA_MAX_CHARS):
-    """人设: 配置里列的文件(缺省 ~/.claude/CLAUDE.md 和工作目录的 CLAUDE.md)原文拼起来, 总长封顶; 一个都没有就是空(照样能写)."""
-    parts = []
+def persona_sections_of(text, sections, anchor=None):
+    """0.2.13: 从一份人设文件里取这几个 "## 标题" 小节(整节原文, 按给的顺序); anchor 给了就从那一行字往下找. 一节都没有 = 空串."""
+    if anchor:
+        i = text.find(anchor)
+        if i == -1:
+            return ""
+        text = text[i:]
+    got = {}
+    for sec in re.split(r"(?m)^## ", text)[1:]:
+        title = sec.split("\n", 1)[0].strip()
+        if title in sections and title not in got:
+            got[title] = "## " + sec.rstrip()
+    return "\n\n".join(got[x] for x in sections if x in got)
+
+
+def persona_text(files, max_chars=PERSONA_MAX_CHARS, sections=None, anchor=None):
+    """人设: 配置里列的文件(缺省 ~/.claude/CLAUDE.md 和工作目录的 CLAUDE.md)原文拼起来, 总长封顶; 一个都没有就是空(照样能写).
+    0.2.13: 配了 sections 就只取各文件里那几节整节原文(一节都对不上的文件整个不带; 所有文件都对不上 = 退回整个文件, 不让人设变空)."""
+    raw = []
     for p in files:
         try:
             t = open(os.path.expanduser(p), encoding="utf-8").read().strip()
         except OSError:
             continue
         if t:
-            parts.append(t)
+            raw.append(t)
+    parts = raw
+    if sections:
+        picked = [x for x in (persona_sections_of(t, list(sections), anchor) for t in raw) if x]
+        parts = picked or raw
     t = "\n\n".join(parts)
     if len(t) > max_chars:
         t = t[:max_chars] + "\n（人设文件过长，后面的被截掉）"
@@ -2963,10 +2983,18 @@ class Run:
         self.worker.start()
         self.log("后台写回忆开跑(直调, 不走 /compact; 写完程序核对, 再看要不要归档)")
 
+    def voice_words(self, words):
+        """0.2.13: 摘要词里写的"对方"换成配置的称呼(human_label: 填名字、"他"、"她"或对方指定的称呼, 填什么写什么; 没填 = 照旧"对方")."""
+        import vb_load
+        if HUMAN != vb_load.DEFAULT_HUMAN:
+            words = words.replace(vb_load.DEFAULT_HUMAN, HUMAN)
+        return words
+
     def load_persona(self):
         """写卷时带的人设. 缺省: 配置里列的文件原文拼起来(一个都没有也能写). 换别的来源的, 子类改这里并写明 self.persona_from."""
-        self.persona_from = self.args.persona_files
-        return persona_text(self.args.persona_files, self.args.persona_max_chars)
+        secs = getattr(self.args, "persona_sections", None) or None
+        self.persona_from = self.args.persona_files if not secs else f"{self.args.persona_files}: {'、'.join(secs)}"
+        return persona_text(self.args.persona_files, self.args.persona_max_chars, secs, getattr(self.args, "persona_anchor", None))
 
     def scene_where(self):
         """场景注语里"你在哪"那一句."""
@@ -2987,9 +3015,9 @@ class Run:
 
     def prepare_write(self):
         """抽素材、拼提示词、收好核对用的原话(试跑也走这一步, 只是不直调)."""
-        words = open(self.args.words, encoding="utf-8").read()
+        words = self.voice_words(open(self.args.words, encoding="utf-8").read())
         self.words_sha = sha256_text(words)
-        m = re.search(r"v\d+(?:\.\d+)*", os.path.basename(self.args.words) + " " + words[:200])
+        m = re.search(r"v\d+(?:\.\d+)*", os.path.basename(self.args.words) + " " + words[:400])
         self.words_version = self.args.words_version or (m.group(0) if m else "版本不详")
         self.words_raw = words
         self.persona = self.load_persona()

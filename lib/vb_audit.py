@@ -239,6 +239,12 @@ def since_text(since_iso, now=None):
     return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), t.strftime("%Y年%m月%d日%H时%M分")
 
 
+def label_prompt(tpl, cfg):
+    """0.2.13: 兵的提示词里也用配置的称呼(human_label; 没填 = 照旧"对方")."""
+    hl = (cfg or {}).get("human_label")
+    return tpl.replace("对方", hl) if hl and hl != "对方" else tpl
+
+
 def build_prompt(tpl, *, todo, done, session_file, workdir, since_iso, name, auto, gap=None):
     su, sl = since_text(since_iso)
     return fill(tpl, TODO_BOOK=todo, DONE_BOOK=done or "(没有配完结本: 办完的条目挪进待办本末尾「已办完」一节)", SESSION_FILE=session_file,
@@ -478,6 +484,7 @@ class Auditor:
                     g.write(f.read())
         with open(cfg.get("audit_prompt") or PROMPT_FILE, encoding="utf-8") as f:
             tpl = f.read()
+        tpl = label_prompt(tpl, cfg)
         prompt = build_prompt(tpl, todo=self.books["todo"], done=self.books.get("done"), session_file=self.path, workdir=wd,
                               since_iso=self.since_iso, name=self.name, auto=self.books["auto"], gap=self.books.get("gap"))
         pp, rp, ep = (os.path.join(wd, x) for x in ("prompt.txt", "result.md", "err.txt"))

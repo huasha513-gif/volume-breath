@@ -51,6 +51,7 @@ class Base(unittest.TestCase):
             started=time.time() - 5, auditor=None, fork_ready=False, fb_noted=False, fb_checked=0.0, said=said,
             outbox=A.Outbox(lambda t: said.append(t) or True), hw=S.HumanWatch(self.path, offset=0))
         e.tool_cmd = lambda sub: "breath %s --session sid26" % sub
+        e.notify = lambda *a, **k: False
         return e
 
 
