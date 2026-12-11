@@ -51,7 +51,16 @@ import vb_cycle  # noqa: E402
 from vb_session import HumanWatch, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
-WALL_RE = re.compile(r"Context limit reached")   # 0.2.11: CC 撞墙时屏上的字
+# 0.2.14: 只认 CC 原样那一行: 行首(可带 ⎿ 和空格) "Context limit reached · /compact or /clear to continue"(2.1.281) 或 "· 0% remaining"(2.1.332), 整行就这些
+WALL_RE = re.compile(r"^[\s\u00a0⎿]*Context limit reached\s*·\s*(?:/compact or /clear to continue|\d+% remaining)[\s\u00a0]*$")
+WALL_TAIL_LINES = 14        # 0.2.14: 只看屏最底下这几行非空行(状态区), 往上滚过去的、工具结果里的字不算
+WALL_QUIET_S = 30           # 0.2.14: 会话文件这么久没新写入才算撞墙(窗还在读文件/回话就不算)
+
+
+def screen_shows_wall(text):
+    """0.2.14: 屏幕文字最底部状态区里有没有 CC 原样的撞墙提示行. 正文/源码里提到那几个字不算."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    return any(WALL_RE.match(ln) for ln in lines[-WALL_TAIL_LINES:])
 
 
 # ───────────────────────── 状态文件 ─────────────────────────
@@ -450,7 +459,12 @@ class Engine(Run):
             return False
         if getattr(r, "returncode", 1) != 0:
             return False
-        return WALL_RE.search(r.stdout or "") is not None
+        if not screen_shows_wall(r.stdout or ""):
+            return False
+        try:
+            return time.time() - os.path.getmtime(self.path) >= WALL_QUIET_S
+        except OSError:
+            return True
 
     def force_due(self, now):
         """到没到强制接回: 用量到强制线, 或窗撞了墙 → (True, 缘由). 每 10 秒看一回."""

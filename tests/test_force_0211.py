@@ -103,7 +103,7 @@ class ForceDue(Base):
         self.assertTrue(e.force_due(111.0)[0])
 
     def test_pane_hit_wall_reads_screen(self):
-        e = types.SimpleNamespace(pane="%9")
+        e = types.SimpleNamespace(pane="%9", path=os.path.join(tempfile.mkdtemp(), "none.jsonl"))   # 会话文件不在 = 当没写入
         with mock.patch.object(engine, "tmux", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="x\n  ⎿  Context limit reached · /compact or /clear to continue\n")):
             self.assertTrue(engine.Engine.pane_hit_wall(e))
         with mock.patch.object(engine, "tmux", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="普通的屏\n")):

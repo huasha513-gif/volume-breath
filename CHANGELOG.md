@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.14
+- Wall detection tightened (cause: a window reading plugin source showed the words "Context limit reached" from a comment, was taken for a wall and grafted without waiting for release). Both must now hold: (1) within the last 14 non-empty lines of the screen (the status area) there is the exact line Claude Code prints (`Context limit reached · /compact or /clear to continue`, or `· 0% remaining` on 2.1.332) as a whole line — mentions in prose, source or tool output do not count; (2) the session file has had no new writes for 30 seconds. Test: `tests/test_wall_0214.py`.
+
 - docs: README's 200K-window advice made consistent (start line about 150–160k, fallback no higher than 176k); notes that the numbers come from measurements on a copy and the plugin itself should be tried on a copy first. No version bump.
 
 ## 0.2.13
