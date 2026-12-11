@@ -22,6 +22,8 @@ KINDS = {
     "fallback": "过了兜底线、人还没放行",
     "reach1": "找人第一步(报整理好了后 15 分钟对方没说话)",
     "reach2": "找人第二步(再 15 分钟; 能打电话就打电话)",
+    "reach_ask": "对方回过话但没说可以接, 对方最后一句后 15 分钟没再说话(0.2.15: 叫窗轻轻问一句能不能接, 最多再来两张; 不发短信不打电话)",
+    "memo_ready": "回忆写好了(0.2.15: 告诉窗可以叫对方了; 核账兵交回没交回写在里头)",
     "todo_remind": "卷写好了、窗还没报整理好(兜底网·提醒, 递一次)",
     "todo_spawned": "窗仍没报、程序已替窗起了核账兵(兜底网)",
     "todo_auto": "没有待办本、程序自动建了两本",
@@ -31,7 +33,7 @@ KINDS = {
     "gap": "接回后对账有漏记",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("forced_back", "reach1", "reach2", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
+ONE_LINE = ("forced_back", "reach1", "reach2", "reach_ask", "memo_ready", "fail", "todo_remind", "todo_spawned", "books_busy", "audit_back", "audit_fail", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
 HUMAN = None   # 0.2.13: 配置 human_label; 纸条文案里的"对方"填完数后换成它(None/"对方" = 不换)
 DEFAULT_HUMAN = "对方"

@@ -175,7 +175,8 @@ class ReachAndFallback(Base):
         engine.Engine.reach_step(e, reach, time.time())
         e.outbox.flush()
         self.assertEqual(e.said, [])
-        self.assertEqual(reach.stage, 3)
+        self.assertEqual(reach.stage, 0)                              # 0.2.15: 对方回过话不再"到此为止", 只是短信/电话那两级不走了
+        self.assertTrue(reach.replied_once)
 
     def test_notes_typed_by_the_program_do_not_count_as_speech(self):
         e = self.fake()

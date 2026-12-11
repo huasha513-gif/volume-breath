@@ -75,6 +75,30 @@ def state_path(sid, create=True):
     return os.path.join(state_dir(create), sid + ".json")
 
 
+def calib_path(sid, create=True):
+    return os.path.join(state_dir(create), sid + ".calib.json")
+
+
+def read_calib(sid):
+    """0.2.15: 上一回接回按真用量校出的开场包以外的固定量 {"overhead": 数, ...}; 没有/读不了返回 {}."""
+    try:
+        with open(calib_path(sid, create=False), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_calib(sid, **kw):
+    d = read_calib(sid)
+    d.update(kw)
+    tmp = calib_path(sid) + f".{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, calib_path(sid))
+    return d
+
+
 def read_state(sid):
     try:
         with open(state_path(sid, create=False), encoding="utf-8") as f:
@@ -140,6 +164,10 @@ def apply_core_config(cfg):
 
 # ───────────────────────── 引擎 ─────────────────────────
 class Engine(Run):
+    def overhead_hint(self):
+        v = read_calib(self.sid).get("overhead")
+        return v if isinstance(v, (int, float)) else None
+
     def __init__(self, args, cfg, pane):
         super().__init__(args)
         self.cfg, self.pane = cfg, pane
@@ -392,6 +420,17 @@ class Engine(Run):
     def released(self):
         return vb_flow.signal_valid(vb_audit.ready_signal_at(self.sid), self.started)
 
+    def memo_ready_text(self):
+        """0.2.15: 回忆写好了递给窗的纸条: 递的那一刻才按真实状态写核账兵(没派 / 已交回 / 还在查)."""
+        a = self.auditor
+        if a is None:
+            st = "没有要等的"
+        elif a.finished and (a.result or {}).get("ok"):
+            st = "也交回了"
+        else:
+            st = "还在查"
+        return vb_notes.render("memo_ready", None, vol=self.new_vol, audit=st)
+
     def pane_alive(self):
         try:
             r = tmux("display-message", "-p", "-t", self.pane, "#{pane_id}")
@@ -406,13 +445,19 @@ class Engine(Run):
         clock = vb_flow.reach_clock(mode, started_at=self.started, todo_done_at=rep if vb_flow.signal_valid(rep, self.started) else None)
         if clock is None:
             return
-        level = reach.due(now, clock, replied=self.hw.spoke_since(clock))
+        last = self.hw.last_since(clock)
+        level = reach.due(now, clock, replied=last is not None, last_spoke=last)
         if level and not getattr(self, "_reach_queued", None):
-            mins = max(1, int((now - clock) // 60))
+            ask = level == "ask"
+            base = last if ask else clock
+            mins = max(1, int((now - base) // 60))
             self._reach_queued = level
 
-            def still(c=clock):
-                return not self.hw.spoke_since(c)      # 递之前再看一眼: 对方这期间回了话, 这张就不递
+            def still(b=base, ask=ask):
+                # 递之前再看一眼: 找人那两级——对方这期间回了话就不递; 轻轻问那一级——对方在上一句之后又说话了就不递
+                if ask:
+                    return self.hw.last_since(b) in (None, b)
+                return not self.hw.spoke_since(b)
 
             def sent(lv=level):
                 reach.sent(lv, time.time())             # 真递进窗才算这一级找过, 第二级从这一刻起算
@@ -421,14 +466,17 @@ class Engine(Run):
             def drop():
                 self._reach_queued = None
 
-
-            def text(lv=level, c=clock):
+            def text(lv=level, b=base):
                 # 0.2.10: 递出去那一刻才按真实状态写(排队时回忆可能还在写, 递的时候已经写好了)
-                mm = max(1, int((time.time() - c) // 60))
-                return vb_notes.render("reach%d" % lv, None, mins=mm, memo="写好了" if self.fork_ready else "还在写", ready=self.tool_cmd("ready"))
+                mm = max(1, int((time.time() - b) // 60))
+                kind = "reach_ask" if lv == "ask" else "reach%d" % lv
+                return vb_notes.render(kind, None, mins=mm, memo="写好了" if self.fork_ready else "还在写", ready=self.tool_cmd("ready"))
 
             self.outbox.put(text, still_valid=still, on_sent=sent, on_drop=drop)
-            self.log(f"找人: 对方 {mins} 分钟没在会话里说话, 第 {level} 张纸条排队递给窗(程序不发短信不打电话)")
+            if ask:
+                self.log(f"找人: 对方回过话, 最后一句后 {mins} 分钟没再说话、还没放行, 第 {reach.asks + 1} 张\"轻轻问一句\"的纸条排队递给窗")
+            else:
+                self.log(f"找人: 对方 {mins} 分钟没在会话里说话, 第 {level} 张纸条排队递给窗(程序不发短信不打电话)")
         elif reach.stage >= 3 and not getattr(self, "_reach_logged", False) and reach.stopped_why:
             self._reach_logged = True
             self.log(f"找人到此为止: {reach.stopped_why}")
@@ -493,6 +541,7 @@ class Engine(Run):
                 raise Stop("这个窗没了(tmux 窗格不在), 这回不接")
             hold = self.audit_hold()
             now = time.time()
+            rel = self.released()
             if not self.fork_ready and self.fork_done() is not None:
                 self.fork_ready = True
                 if self.auditor is not None:
@@ -500,7 +549,8 @@ class Engine(Run):
                 self.st(phase="ready", vol=self.new_vol, vol_chars=self.fork["chars"], ready_at=now)
                 self.log(f"回忆写好了(卷 {self.new_vol}), 等核账兵交回和放行")
                 self.notify("回忆写好", f"新卷（卷 {self.new_vol}）写好了。")
-            rel = self.released()
+                if not rel:
+                    self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: not self.released())
             if self.fork_ready and rel and not hold:
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")
                 return
@@ -663,7 +713,10 @@ class Engine(Run):
         # 成没成改由钩子在下一次真请求之后按真用量核(hook.verify_graft → vb_flow.graft_verdict).
         self.log(f"/resume 读完 {dt:.1f}s (文件有新记录={grew}); 用量等下一次真请求来核")
         nv = next(e for e in self.entries if e["vol"] == self.new_vol)
-        verify = {"pre": info["pre_tokens"], "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
+        # 0.2.15: 接回时按实时用量重估: 切点那刻到接回之间窗里又长出来的(都在保留段里), 加进接回后估量; 校正用
+        grown = max(0, (info["pre_tokens"] or 0) - (self.p.get("pre_total") or 0)) if info.get("pre_tokens") and self.p.get("pre_total") else 0
+        oh = self.p.get("overhead_est", 0)
+        verify = {"pre": info["pre_tokens"], "est_graft": int(self.p.get("est_graft", 0) + grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
                   "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False}
         self.grafted_info = info
         self.result.update(graft=info, ok=True, verify=verify)

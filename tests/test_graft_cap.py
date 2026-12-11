@@ -54,7 +54,7 @@ class GraftCap(unittest.TestCase):
 
     def test_cap_limits_kept_amount(self):
         gaps = [5] * 100                       # 没有换话题处, 只有"对方一句完整话的开头"
-        s, p = self.plan(gaps, 60000, graft_cap=90000, recall_est=10000, pack_est=10000)
+        s, p = self.plan(gaps, 60000, graft_cap=90000, recall_est=10000, pack_est=10000, overhead=0)
         self.assertEqual(p["allowed_keep"], 70000)
         self.assertLessEqual(p["est_keep"], 70000)
         self.assertEqual(p["cut_kind"], "sentence")

@@ -49,6 +49,7 @@ def released(*, started_at, self_at=None, go_at=None, force=False):
 REACH_STEPS_S = (900.0, 900.0)       # 起算后多久第一级(第一次提醒那一步)、第一级后再多久第二级(第二次提醒那一步)
 REACH_NOTE_RETRY_S = 60.0            # 纸条没递进窗隔多久再试
 REACH_NOTE_TRIES = 3                 # 每一级最多试几次, 都没递进就放过这一级
+REACH_ASK_MAX = 2                    # 0.2.15: 对方回过话但没说可以接: 从对方最后一句起安静这么久(同第一级间隔)就递一张"轻轻问一句"的纸条, 最多这么多张
 
 
 def reach_clock(mode, *, started_at=None, ready_at=None, todo_done_at=None):
@@ -66,13 +67,34 @@ class Reach:
         self.stage, self.t1 = 0, None
         self._try = {"level": 0, "n": 0, "t": 0.0}
         self.stopped_why = None
+        self.replied_once, self.asks, self.t_ask = False, 0, None
 
-    def due(self, now, clock_start, *, replied=False, asleep=False):
-        """返回 1 / 2 = 现在该递第几级的纸条; None = 现在不用。人回话了、像在睡 → 停在 3, 不再推。"""
+    def due(self, now, clock_start, *, replied=False, asleep=False, last_spoke=None):
+        """返回 1 / 2 = 现在该递第几级的纸条(短信、电话那两级, 只在对方从头到尾没回过时才走); "ask" = 对方回过话、还没放行、
+        从对方最后一句(last_spoke)起安静满第一级间隔, 递一张叫窗轻轻问一句能不能接的纸条(最多 REACH_ASK_MAX 张, 间隔同); None = 现在不用。
+        没给 last_spoke 的(老接法)人回话了 → 停在 3, 不再推; 像在睡 → 停在 3。"""
         if self.stage >= 3 or clock_start is None:
             return None
         if replied:
-            self.stage, self.stopped_why = 3, "回话了"
+            if last_spoke is None:
+                self.stage, self.stopped_why = 3, "回话了"
+                return None
+            self.replied_once = True
+            if self.asks >= REACH_ASK_MAX:
+                self.stage, self.stopped_why = 3, "回过话, 轻轻问过 %d 回" % self.asks
+                return None
+            base = max(last_spoke, self.t_ask or 0.0)
+            if now - base < self.steps[0]:
+                return None
+            if asleep:
+                self.stage, self.stopped_why = 3, "像在睡, 不吵"
+                return None
+            if self._try["level"] != "ask":
+                self._try = {"level": "ask", "n": 0, "t": 0.0}
+            if now - self._try["t"] < self.retry_s:
+                return None
+            return "ask"
+        if self.replied_once:
             return None
         if self.stage == 0 and now - clock_start >= self.steps[0]:
             level = 1
@@ -91,6 +113,11 @@ class Reach:
 
     def sent(self, level, now):
         """这一级递进去了。"""
+        if level == "ask":
+            self.asks += 1
+            self.t_ask = now
+            self._try = {"level": 0, "n": 0, "t": 0.0}
+            return
         if level == 1:
             self.stage, self.t1 = 1, now
         else:

@@ -141,3 +141,9 @@ class HumanWatch:
     def spoke_since(self, t):
         self.poll()
         return any(x >= t for x in self.times)
+
+    def last_since(self, t):
+        """t 以后对方最后一句话的时刻; 没有返回 None."""
+        self.poll()
+        ts = [x for x in self.times if x >= t]
+        return max(ts) if ts else None

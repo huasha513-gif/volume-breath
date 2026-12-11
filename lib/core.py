@@ -40,6 +40,8 @@ GRAFT_NEAR_TRIGGER = 0.8            # 0.2.10: graft_cap 超过触发线的这个
 GRAFT_OVER_DEFAULT = 1.25           # 0.2.10: 没配 graft_cap 时, 可留原话上限 = keep_raw 的这么多倍(再不会比老办法的 1.5 倍高)
 NEW_VOL_TOKENS = 10000              # 0.2.10: 估接回后回忆块时, 给这回新写的一卷留的余量(一卷约 1 万字×0.8)
 PACK_FALLBACK_TOKENS = 40000        # 0.2.10: 会话里一份开场包都找不到时, 估接回后新贴的开场包占多少
+SYS_OVERHEAD_TOKENS = 20000         # 0.2.15: 估接回后总量时, 开场包以外还漏估的固定部分(系统提示+工具说明+各种附件, 实测两回都少估约 2 万); 有上一回接回的真用量校正就用校正值
+OVERHEAD_MAX_TOKENS = 80000         # 0.2.15: 校正值上限(防一回异常数把下回的可留量压到太小)
 MAX_CHARS = 20000
 WRITE_RETRIES = 2
 RETRY_WAIT = 120
@@ -563,7 +565,7 @@ def estimate_recall(sess, ch):
 
 
 def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=TOPIC_GAP_MIN, band=CUT_BAND,
-             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None):
+             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None, overhead=None):
     """分卷版选切点: 日界 > 换话题处 > 对方一句完整话的开头(离目标最近) > 老兜底. 都只认人完整的一句当保留段开头(绝不劈开一句话).
     0.2.10: 上限按"接回后总量"算: graft_cap(接回后目标上限; 没配 = 回忆块+开场包+GRAFT_OVER_DEFAULT×keep_raw)
     减回忆块估量、减开场包估量, 才是留下的原话最多多少(allowed); 每一档都不许超它.
@@ -593,6 +595,8 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
     dlo, dhi = day_band[0] * keep_raw, day_band[1] * keep_raw
     rec_t = int(recall_est) if recall_est is not None else estimate_recall(sess, ch)
     pack_t = int(pack_est) if pack_est is not None else estimate_pack(recs, est)
+    oh_t = SYS_OVERHEAD_TOKENS if overhead is None else max(0, int(overhead))
+    pack_t += oh_t       # 0.2.15: 开场包那一项把系统提示/工具说明也算进去
     if graft_cap:
         cap, cap_src = int(graft_cap), "配置 graft_cap"
         allowed = cap - rec_t - pack_t
@@ -621,7 +625,7 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
                 kind, gap, pick = "sentence", best[1], (best[0], best[2])
                 why3 = f"没有日界/换话题处落在 {int(lo)}~{allowed} 里, 改挑对方一句完整话的开头里离 {int(target)} 最近的"
     extra = {"band": [int(lo), int(hi)], "day_band": [int(dlo), int(dhi)], "graft_cap": cap, "graft_cap_src": cap_src + cap_note,
-             "allowed_keep": int(allowed), "recall_est": rec_t, "pack_est": pack_t,
+             "allowed_keep": int(allowed), "recall_est": rec_t, "pack_est": pack_t, "overhead_est": oh_t,
              "n_day": sum(1 for x in cands if x[1] >= day_gap_h * 3600),
              "n_topic": sum(1 for x in cands if x[1] >= topic_gap_min * 60)}
     if pick:
@@ -2845,13 +2849,18 @@ class Run:
         self.log(f"备份 {dst} {size} 字节 sha256={h.hexdigest()}")
         self.result.update(backup=dst, backup_sha256=h.hexdigest(), backup_size=size)
 
+    def overhead_hint(self):
+        """0.2.15: 上一回接回按真用量校出的"开场包以外漏估的固定量"; 没有返回 None(用默认)."""
+        return None
+
     def plan(self):
         t0 = time.time()
         self.sess = Session(self.path)
         a = self.args
         p = plan_cut(self.sess, a.keep_raw, a.head_uuid, a.day_gap_h, a.topic_gap_min, tuple(a.cut_band),
                      tuple(a.day_band),
-                     graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"))
+                     graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"),
+                     overhead=self.overhead_hint())
         self.est_written = p["est_written"]
         base = (p["model_in_file"] or "").split("[")[0]
         model = self.args.model or self.model_arg
@@ -2883,7 +2892,7 @@ class Run:
                  + f"; 日界找的范围 {p['day_band'][0]}~{p['day_band'][1]}, 换话题处 {p['band'][0]}~{p['band'][1]}; "
                  f"全链共有日界 {p['n_day']} 处、换话题处 {p['n_topic']} 处")
         over = p["est_keep"] > p["allowed_keep"] and not p["cut_kind"] == "pinned"
-        self.log(f"接回后总量: 目标上限 {p['graft_cap']}({p['graft_cap_src']}); 回忆块约 {p['recall_est']}、新贴开场包约 {p['pack_est']}, "
+        self.log(f"接回后总量: 目标上限 {p['graft_cap']}({p['graft_cap_src']}); 回忆块约 {p['recall_est']}、新贴开场包约 {p['pack_est']}(含系统提示/工具说明等固定量 {p['overhead_est']}), "
                  f"所以留下的原话最多 {p['allowed_keep']}; 这回留 {p['est_keep']}, 接回后估 {p['est_graft']}"
                  + (f"; 选这一档: {p['cut_why']}" if p.get("cut_why") and p["cut_kind"] == "sentence" else "")
                  + ("; ⚠ 三档都没找到合法头, 走了老兜底, 留量超过了可留上限" if over else ""))

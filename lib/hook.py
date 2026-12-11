@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import engine as eng  # noqa: E402
+from core import OVERHEAD_MAX_TOKENS as OVERHEAD_MAX  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
 from vb_session import last_usage  # noqa: E402
@@ -85,6 +86,10 @@ def verify_graft(sid, st, path):
         return None
     verdict, why = vb_flow.graft_verdict(v.get("pre"), use, est_written=v.get("est_written") or 0, new_vol_tokens=v.get("new_vol_tokens") or 0,
                                          mode=v.get("mode") or "expect", packs_removed=v.get("packs_removed"))
+    if v.get("est_graft") and "overhead_used" in v:
+        # 0.2.15: 真用量 - (接回后估量 - 当时算进去的固定量) = 这个窗实际的固定量, 下回呼吸照它估(估量没记就不校)
+        real = int(use) - (int(v["est_graft"]) - int(v.get("overhead_used") or 0))
+        eng.write_calib(sid, overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
     eng.write_state(sid, verify={**v, "done": True, "post": use, "verdict": verdict, "why": why})
     if verdict == "ok":
         return f"【呼吸·核过了】接回生效：{why}。"

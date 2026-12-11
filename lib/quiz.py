@@ -23,7 +23,9 @@ import time
 BIN = os.path.dirname(os.path.abspath(__file__))
 KIND_PLAN = (("④", 3), ("⑤", 3), ("①", 2))
 COL_RE = re.compile(r"^([①②③④⑤])\S")
-TS_RE = re.compile(r"(20\d\d-\d\d-\d\d \d\d:\d\d)")
+TS_PAT = r"20\d\d-\d\d-\d\d(?: \d\d:\d\d(?::\d\d)?)?"
+TS_RE = re.compile(r"(" + TS_PAT + r")")
+TS_FULL_PAT = r"20\d\d-\d\d-\d\d \d\d:\d\d(?::\d\d)?"
 NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 SNIPPET_CHARS = 30
 SYSTEM = ("你是一个刚读完一份回忆块的人, 手边没有别的资料, 也没有任何别的记忆。回答只能依据下面给你的【回忆块】, "
@@ -54,19 +56,19 @@ def top_lines(lines):
 
 def parse_quote_line(line):
     """④ 行: '- 日期时刻 「原话」' → (ts, 原话); 对不上返回 None."""
-    m = re.match(r"^- (20\d\d-\d\d-\d\d \d\d:\d\d)\s+「(.+)」\s*$", line)
+    m = re.match(r"^- (" + TS_FULL_PAT + r")\s+「(.+)」\s*$", line)
     return (m.group(1), m.group(2)) if m else None
 
 
 def parse_num_line(line):
     """⑤ 行: '- 日期时刻 什么数：「原话段」' → (ts, 什么数, 原话段)."""
-    m = re.match(r"^- (20\d\d-\d\d-\d\d \d\d:\d\d)\s+(.+?)[：:]「(.+)」\s*$", line)
+    m = re.match(r"^- (" + TS_FULL_PAT + r")\s+(.+?)[：:]「(.+)」\s*$", line)
     return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
 def parse_rule_line(line):
-    """① 行: '- 日期时刻 ...正文' → (ts, 摘一段当线索). 开头的'对方纠正过：''对方定：'这类固定头不算线索."""
-    m = re.match(r"^- (20\d\d-\d\d-\d\d \d\d:\d\d)(.*)$", line)
+    """① 行: '- 日期[时刻] ...正文' → (ts, 摘一段当线索); 时刻可带秒, 也可以只有日期. 开头的'对方纠正过：''对方定：'这类固定头不算线索."""
+    m = re.match(r"^- (" + TS_PAT + r")(.*)$", line)
     if not m:
         return None
     rest = m.group(2).replace("**", "").strip()
@@ -194,8 +196,15 @@ def build_question(it):
             q.update(mode="quote", expected=it["quote"],
                      q=f"回忆块里「⑤对方定过的数」那一栏，{it['ts']} 那条「{it['label']}」，对方的原话是什么？一个字不许改。")
     else:
-        q.update(mode="stamp", expected=it["ts"],
-                 q=f"回忆块「①对方纠正过的和对方立的规矩」那一栏里有一条，开头一段是「{it['snippet']}」，它记的是哪天几点？只写开头那个时刻，格式 2026-01-02 21:30。")
+        ts = it["ts"]
+        if " " not in ts:
+            ask, fmt = "哪天", "2026-01-02"
+        elif ts.count(":") == 2:
+            ask, fmt = "哪天几点几分几秒", "2026-01-02 21:30:05"
+        else:
+            ask, fmt = "哪天几点", "2026-01-02 21:30"
+        q.update(mode="stamp", expected=ts,
+                 q=f"回忆块「①对方纠正过的和对方立的规矩」那一栏里有一条，开头一段是「{it['snippet']}」，它记的是{ask}？只写开头那个时刻，格式 {fmt}。")
     return q
 
 
@@ -215,7 +224,10 @@ def grade(q, got):
     if q["mode"] == "numbers":
         return NUM_RE.findall(got) == q["expected"]
     m = TS_RE.search(got)
-    return bool(m) and m.group(1) == q["expected"]
+    if not m:
+        return False
+    exp = q["expected"]
+    return m.group(1) == exp or (" " not in exp and m.group(1)[:10] == exp)
 
 
 def build_prompt(block, qs):
