@@ -1,5 +1,7 @@
 # Changelog
 
+- docs: README's 200K-window advice made consistent (start line about 150–160k, fallback no higher than 176k); notes that the numbers come from measurements on a copy and the plugin itself should be tried on a copy first. No version bump.
+
 ## 0.2.13
 - Volumes read like the writer wrote them, not like an assistant's report (seen when using the plugin as shipped: only the first 6000 characters of the persona files were sent, cutting the persona off; the summary words never asked for the writer's own voice):
   - Persona cap 6000 -> 40000 (`persona_max_chars`). New `persona_sections` / `persona_anchor`: take only those `## heading` sections, whole and uncut, from the persona files.
