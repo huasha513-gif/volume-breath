@@ -1,3 +1,9 @@
+# volume-breath
+
+**volume-breath is a Claude Code plugin for very long sessions. Instead of letting Claude Code's auto-compaction squash old conversation into one lossy summary, it writes the oldest segment as a structured "volume" (rules, promises, what happened day by day, the other party's verbatim words, numbers they set), checks the quotes and numbers against the transcript with code, appends the recall block to the session file and reloads it, so one session can keep going while the context window drops.** Older volumes are never rewritten and the original transcript stays intact; a graft can be undone (`/volume-breath:undo`). It needs Python 3 (standard library only) and Claude Code running inside tmux. Install with one line: `claude plugin marketplace add huasha513-gif/volume-breath && claude plugin install volume-breath@volume-breath-local`. MIT licensed. The full documentation below is in Chinese; a short English description is at the end of this file and the changelog is in English.
+
+---
+
 # volume-breath · 分卷呼吸（Claude Code 插件，0.2.6）
 
 长会话越聊越长，Claude Code 自带的自动压缩会把前面的事一把揉成一段摘要：规矩、答应过的事、对方的原话、定过的数，都可能在里面走样。
