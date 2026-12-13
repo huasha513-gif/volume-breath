@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.18
+- After grafting back, the window no longer stops at "I'm back": when listing todos it marks the ones the other side asked to handle right after return; the graft note now tells it to reread the todo list agreed before breathing, do or dispatch the return-now items at once, then report once which are done or dispatched and which are waiting on whom. The graft note became longer and goes through the long-note file.
+
 ## 0.2.17
 - Breath-time messages to the other party now follow four clear steps, so anyone can tell where things stand: (1) at the breath point the AI first says it has reached the breath point, the recall is being written in the background, and it is tidying the todo list; (2) if the recall is written before the audit soldier returns, no extra note interrupts the other party; (3) when the audit soldier returns (`audit_back`) or fails to run (`audit_fail`), the AI says it once: the todo list item by item, how many items the audit added and how many are uncertain and what it plans to do about them, then asks whether anything should be added and whether it may graft back now; it releases only on a clear yes, and asks again after any additions (with no audit soldier, the recall-written note `memo_ready` carries this); (4) after grafting back it first says it is back. New `Engine.memo_ready_due` withdraws the recall-written note when an audit soldier was dispatched, so the list is said only once. Tests: `tests/test_wake_0215.py`.
 
