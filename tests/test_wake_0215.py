@@ -87,20 +87,70 @@ class QuizSeconds(unittest.TestCase):
 
 
 class MemoReadyNote(unittest.TestCase):
-    def test_note_is_one_line_and_has_audit_state(self):
-        t = vb_notes.render("memo_ready", None, vol=7, audit="也交回了")
-        self.assertEqual(vb_notes.problems("memo_ready", t), [])
-        self.assertIn("回忆写好了", t)
-        self.assertIn("也交回了", t)
+    """0.2.17: 回忆写好那张只在没有核账兵要等时递; 有兵的, 等兵交回那张(audit_back)合着说, 只递一次."""
 
-    def test_text_follows_auditor_state_at_delivery(self):
+    def test_note_carries_step3_and_audit_state(self):
+        t = vb_notes.render("memo_ready", None, vol=7, audit="")
+        self.assertIn("回忆写好了", t)
+        for want in ("一条条列给对方", "待办有没有要补充的", "十几秒就回来，同意吗", "补充了待办，补完再问一遍"):
+            self.assertIn(want, t)
+        self.assertNotIn("{", t)
+
+    def test_audit_back_carries_step3_with_audit_result(self):
+        t = vb_notes.render("audit_back", None, summary="补了 1 处、挪完结 0 条、拿不准 2 条", path="/p")
+        for want in ("补了 1 处", "拿不准 2 条", "打算怎么处理", "一条条列给对方", "待办有没有要补充的", "同意吗", "再问一遍"):
+            self.assertIn(want, t)
+
+    def test_audit_fail_carries_step3_too(self):
+        t = vb_notes.render("audit_fail", None, why="退出码 3", path="/w")
+        for want in ("没跑成：退出码 3", "待办两本的备份没动", "一条条列给对方", "打算怎么处理", "待办有没有要补充的", "同意吗", "再问一遍", "别自己放行"):
+            self.assertIn(want, t)
+        self.assertNotIn("{", t)
+
+    def test_due_only_when_no_auditor(self):
         import types
-        e = types.SimpleNamespace(new_vol=3, auditor=None)
-        self.assertIn("没有要等的", engine.Engine.memo_ready_text(e))
-        e.auditor = types.SimpleNamespace(finished=False, result=None)
-        self.assertIn("还在查", engine.Engine.memo_ready_text(e))
+        e = types.SimpleNamespace(auditor=None, released=lambda: False)
+        self.assertTrue(engine.Engine.memo_ready_due(e))
+        for fin, res in ((False, None), (True, {"ok": True}), (True, {"ok": False})):   # 派了兵: 不论在查/交回/失败都不递, 由 audit_back/audit_fail 说
+            e.auditor = types.SimpleNamespace(finished=fin, result=res)
+            self.assertFalse(engine.Engine.memo_ready_due(e), (fin, res))
+        e.auditor = None
+        e.released = lambda: True
+        self.assertFalse(engine.Engine.memo_ready_due(e))
+
+    def test_audit_fail_says_it_once_even_after_memo_ready(self):
+        said, now = [], [0.0]
+        box = A.Outbox(lambda t: said.append(t) or True, lambda: now[0])
+        import types
+        e = types.SimpleNamespace(new_vol=3, auditor=types.SimpleNamespace(finished=False, result=None), released=lambda: False)
+        box.put(lambda: engine.Engine.memo_ready_text(e), still_valid=lambda: engine.Engine.memo_ready_due(e))
+        box.flush()
+        e.auditor = types.SimpleNamespace(finished=True, result={"ok": False})
+        box.put(vb_notes.render("audit_fail", None, why="超时", path="/w"))
+        box.put(lambda: engine.Engine.memo_ready_text(e), still_valid=lambda: engine.Engine.memo_ready_due(e))   # 兵失败后回忆才好: 也不再补一张
+        for _ in range(3):
+            now[0] += 60
+            box.flush()
+        self.assertEqual(len(said), 1)
+        self.assertIn("待办有没有要补充的", said[0])
+
+    def test_memo_first_then_audit_back_says_it_once(self):
+        """回忆先好、兵后回: 回忆写好那张因兵还在查被撤下没递; 兵交回那张递一次."""
+        said = []
+        now = [0.0]
+        box = A.Outbox(lambda t: said.append(t) or True, lambda: now[0])
+        import types
+        e = types.SimpleNamespace(new_vol=3, auditor=types.SimpleNamespace(finished=False, result=None), released=lambda: False)
+        box.put(lambda: engine.Engine.memo_ready_text(e), still_valid=lambda: engine.Engine.memo_ready_due(e))
+        box.flush()
+        self.assertEqual(said, [])                                            # 兵没回: 一句不递
         e.auditor = types.SimpleNamespace(finished=True, result={"ok": True})
-        self.assertIn("也交回了", engine.Engine.memo_ready_text(e))
+        box.put(vb_notes.render("audit_back", None, summary="补了 1 处、挪完结 0 条、拿不准 0 条", path="/p"))
+        now[0] += 60
+        box.flush()
+        self.assertEqual(len(said), 1)
+        self.assertIn("待办有没有要补充的", said[0])
+        self.assertNotIn("回忆写好了（卷", said[0])
 
 
 class AskAfterReply(Base):

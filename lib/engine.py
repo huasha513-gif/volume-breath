@@ -421,15 +421,12 @@ class Engine(Run):
         return vb_flow.signal_valid(vb_audit.ready_signal_at(self.sid), self.started)
 
     def memo_ready_text(self):
-        """0.2.15: 回忆写好了递给窗的纸条: 递的那一刻才按真实状态写核账兵(没派 / 已交回 / 还在查)."""
-        a = self.auditor
-        if a is None:
-            st = "没有要等的"
-        elif a.finished and (a.result or {}).get("ok"):
-            st = "也交回了"
-        else:
-            st = "还在查"
-        return vb_notes.render("memo_ready", None, vol=self.new_vol, audit=st)
+        """0.2.17: 回忆写好了递给窗的"待办列给对方+问同意"那一张(只在没派核账兵时递)."""
+        return vb_notes.render("memo_ready", None, vol=self.new_vol, audit="")
+
+    def memo_ready_due(self):
+        """0.2.17: 派了核账兵就不递——兵交回(audit_back)或没跑成(audit_fail)那张已经合了这一张, 只说一次; 没派兵、对方未放行才递."""
+        return self.auditor is None and not self.released()
 
     def pane_alive(self):
         try:
@@ -550,7 +547,7 @@ class Engine(Run):
                 self.log(f"回忆写好了(卷 {self.new_vol}), 等核账兵交回和放行")
                 self.notify("回忆写好", f"新卷（卷 {self.new_vol}）写好了。")
                 if not rel:
-                    self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: not self.released())
+                    self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: Engine.memo_ready_due(self))
             if self.fork_ready and rel and not hold:
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")
                 return

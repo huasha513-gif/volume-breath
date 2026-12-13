@@ -76,8 +76,8 @@ class StartNote(unittest.TestCase):
 
     def test_start_audit_has_every_step_of_the_home_text(self):
         t = self.render("start_audit")
-        for want in ("用你自己的模型", "旧卷不动", "10:00", "breath todo-done --session s", "报了才起核账兵", "一条条列给对方看", "不许只报几条",
-                     "拿不准的也逐条列", "明说", "可以接了", "breath ready --session s", "还在说就先陪对方说完", "15 分钟、30 分钟", "兜底"):
+        for want in ("用你自己的模型", "旧卷不动", "10:00", "breath todo-done --session s", "报了才起核账兵", "我到呼吸点了，后台在写回忆，我先整理待办。",
+                     "先不用把单子列给对方", "明说同意", "breath ready --session s", "15分钟、30分钟", "兜底"):
             self.assertIn(want, t)
         self.assertNotIn("{", t)
 
