@@ -2541,6 +2541,22 @@ def gap_dispositions(book):
     return [dict(g, dispo="\n".join(g["dispo"])) for g in out if g["dispo"]]
 
 
+def merge_dispositions(side_text, main_book):
+    """处置行两处都读(并集): 中间文件(gap_pending.md)和待办正本里"呼吸核出漏记"各节(含附录·已关)。
+    同一件(卷号+行号+头一行)在同一处出现两回时后面的算数(先写"还开着"、后来办完挪进已关附录的, 以后一条为准);
+    两处都有时中间文件的优先(它新); 没有中间文件/没有正本就只读有的那一处."""
+    out, seen = [], set()
+    for text in (side_text, main_book):
+        last = {}
+        for g in gap_dispositions(text or ""):
+            last[(g["vol"], g["line_no"], g["first"])] = g
+        for k, g in last.items():
+            if k not in seen:
+                seen.add(k)
+                out.append(g)
+    return out
+
+
 def dispo_closed(dispo):
     """处置那几行说的是不是"办完/作废/关": 里面有一句"还开着/没办/在等"之类的就不算(一件里有一步没收尾, 就不算办完); 拿不准算没办完."""
     return bool(DISPO_CLOSE_RE.search(dispo)) and not DISPO_OPEN_RE.search(dispo)
@@ -3698,10 +3714,10 @@ class Run:
         rd = lambda p: self.read_book(p, "拿掉已办的②")   # noqa: E731
         main, done = rd(self.todo_book), rd(self.todo_done)
         gp = self.gap_pending_path()
-        gap_text = main
+        side = ""
         if gp:   # 处置行写在中间文件里(他亲手归的时候加的)
-            gap_text = open(gp, encoding="utf-8").read() if os.path.isfile(gp) else ""
-        return {"main": main, "done": done, "dispos": gap_dispositions(gap_text), "main_heads": id_heads(main, stop_at_appendix=True),
+            side = open(gp, encoding="utf-8").read() if os.path.isfile(gp) else ""
+        return {"main": main, "done": done, "dispos": merge_dispositions(side, main), "main_heads": id_heads(main, stop_at_appendix=True),
                 "done_heads": id_heads(done), "chunks": done_chunks(done)}
 
     def closed2_filter(self, e, keep, ctx):

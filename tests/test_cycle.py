@@ -182,5 +182,30 @@ class PromptsAndGapAdvice(unittest.TestCase):
             self.assertIn(k, t, k)
 
 
+    def test_closed2_dispos_only_side_file(self):
+        side = ("# 【呼吸核出漏记·待 X 归位】\n- 〔呼吸核出 12-05 10:00｜卷 26 第 78 行〕另一件\n  ↳ X 处置：已办·验过\n")
+        got = core.merge_dispositions(side, "")
+        self.assertEqual([(g["vol"], g["line_no"]) for g in got], [(26, 78)])
+        self.assertTrue(core.dispo_closed(got[0]["dispo"]))
+
+    def test_closed2_dispos_union_of_side_file_and_main_book(self):
+        side = ("# 【呼吸核出漏记·待 X 归位】\n- 〔呼吸核出 12-05 10:00｜卷 26 第 78 行〕另一件\n  ↳ X 处置：还开着\n")
+        main = ("# 【附录·呼吸核出漏记·已关】\n"
+                "- 〔呼吸核出 12-05 10:00｜卷 26 第 78 行〕另一件\n  ↳ 旧处置：作废·被取代\n"
+                "- 〔呼吸核出 12-05 10:00｜卷 4 第 54 行〕往日回声\n  ↳ 处置：作废·并到正本第 282 行\n")
+        got = core.merge_dispositions(side, main)
+        self.assertEqual([(g["vol"], g["line_no"]) for g in got], [(26, 78), (4, 54)])   # 并集去重, 同件取中间文件那条
+        self.assertFalse(core.dispo_closed(got[0]["dispo"]))
+        self.assertTrue(core.dispo_closed(got[1]["dispo"]))
+
+
+    def test_closed2_dispos_later_entry_in_same_book_wins(self):
+        main = ("# 【呼吸核出漏记·待 X 归位】\n- 〔呼吸核出 12-05 10:00｜卷 6 第 3 行〕看门\n  ↳ X 处置：还开着\n"
+                "# 【附录·呼吸核出漏记·已关】\n- 〔呼吸核出 12-05 10:00｜卷 6 第 3 行〕看门\n  ↳ X 处置：已办·已落地\n")
+        got = core.merge_dispositions("", main)
+        self.assertEqual(len(got), 1)
+        self.assertTrue(core.dispo_closed(got[0]["dispo"]))
+
+
 if __name__ == "__main__":
     unittest.main()

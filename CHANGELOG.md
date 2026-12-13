@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.16
+- Regression fixed: closed items in archived volumes' column ② were no longer dropped from the recall block. With the default `gap_target=side_file`, dispositions were read only from the side file `gap_pending.md`, so the "done/void" dispositions written in the todo book's breath-gap sections (including the closed appendix) were ignored and long-closed items came back into the recall block, which kept growing. Dispositions are now read from both places and merged (`merge_dispositions`): within one source, a later entry for the same item wins; when both sources have it, the side file wins; with only one source, only that one is read. The matching rule is unchanged (volume number plus first line matched verbatim; disposition says done/void/closed and has no still-open wording). On one real window the recall block went from about 177k to about 144k characters; no open or uncertain item was dropped. Tests: three new cases in `tests/test_cycle.py`.
+
 ## 0.2.15
 Four things found by two real runs:
 - Recall quiz could not draw questions: in newly written volumes the times in columns ④⑤ carry seconds (`date HH:MM:SS`) and some ① lines have a date only, but the old pattern accepted `HH:MM` only, so the question pool was empty. Seconds are now optional and ① may be date-only; the question is asked at the precision the line was written with (which day / which minute / which second) and graded at that precision. Old-format volumes still produce questions.
