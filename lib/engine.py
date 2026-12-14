@@ -64,6 +64,39 @@ def screen_shows_wall(text):
 
 
 # ───────────────────────── 状态文件 ─────────────────────────
+SEEN_DIR = "seen"
+SEEN_TTL_S = 7 * 86400      # 0.2.19 撞墙巡查只看最近一周钩子见过的会话
+SEEN_REFRESH_S = 600        # 同一会话同一窗格, 十分钟内不重写记号
+
+
+def seen_dir(create=True):
+    d = os.path.join(cfgmod.data_dir(), SEEN_DIR)
+    if create:
+        os.makedirs(d, exist_ok=True)
+    return d
+
+
+def mark_seen(sid, path, cwd, pane, now=None):
+    """0.2.19: 钩子每回见到会话就记一笔"哪个会话在哪个窗格"(撞墙巡查靠它; 撞墙时钩子多半不响). 出错不拦."""
+    if not (sid and path and pane):
+        return
+    now = time.time() if now is None else now
+    p = os.path.join(seen_dir(), re.sub(r"[^A-Za-z0-9_.-]", "_", sid) + ".json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            old = json.load(f)
+        if old.get("pane") == pane and old.get("path") == path and now - float(old.get("at") or 0) < SEEN_REFRESH_S:
+            return
+    except (OSError, ValueError):
+        pass
+    try:
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"sid": sid, "path": path, "cwd": cwd or "", "pane": pane, "at": now}, f, ensure_ascii=False)
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
 def state_dir(create=True):
     d = os.path.join(cfgmod.data_dir(), "state")
     if create:
@@ -459,6 +492,8 @@ class Engine(Run):
             def sent(lv=level):
                 reach.sent(lv, time.time())             # 真递进窗才算这一级找过, 第二级从这一刻起算
                 self._reach_queued = None
+                if lv == 2:
+                    self._reach2_at = time.time()       # 0.2.19: 记下第二张找人纸条递进窗的时刻(核账兵交回晚于它时要再递一回)
 
             def drop():
                 self._reach_queued = None
@@ -477,6 +512,26 @@ class Engine(Run):
         elif reach.stage >= 3 and not getattr(self, "_reach_logged", False) and reach.stopped_why:
             self._reach_logged = True
             self.log(f"找人到此为止: {reach.stopped_why}")
+
+    def reach_again_after_audit(self, now):
+        """0.2.19: 第二张找人纸条(先说一声再放行)递过了, 核账兵交回却比它晚: 交回那张里"对方同意了才放行、别自己放行"把它盖住了, 窗会一直干等.
+        交回递进窗 60 秒后对方还是一句没说, 把第二张找人纸条再递一回(只一回)."""
+        t2 = getattr(self, "_reach2_at", None)
+        aud = self.auditor
+        if not t2 or getattr(self, "_reach2_again", False) or aud is None or not getattr(aud, "finished", False):
+            return
+        ta = getattr(aud, "finished_at", None)
+        if not ta or ta < t2 or now - ta < 60 or self.hw.spoke_since(t2):
+            return
+        self._reach2_again = True
+        rep = vb_audit.reported_at(self.sid) or self.started
+
+        def text(r=rep):
+            return vb_notes.render("reach2", None, mins=max(1, int((time.time() - r) // 60)), memo="写好了" if self.fork_ready else "还在写",
+                                   ready=self.tool_cmd("ready"))
+
+        self.outbox.put(text, still_valid=lambda b=t2: not self.hw.spoke_since(b))
+        self.log("核账兵交回比第二张找人纸条晚, 对方还是没说话: 第二张找人纸条再递一回(先说一声再放行)")
 
     def fallback_step(self, now):
         fb = int(self.cfg.get("fallback_tokens") or 0)
@@ -557,10 +612,15 @@ class Engine(Run):
                 if due:
                     self.forced = why
                     self.st(forced=why, forced_at=now)
+                    if self.auditor is not None:
+                        self.auditor.forced = why     # 0.2.19: 接回后才交回的核账兵纸条换口径
                     self.log(f"{why}: 不等放行{'和核账兵' if hold else ''}, 直接往下接回(核账兵照跑, 交回后照递给窗)")
                     return
             if not rel:
                 self.reach_step(reach, now)
+                ra = getattr(self, "reach_again_after_audit", None)
+                if ra is not None:
+                    ra(now)
                 self.fallback_step(now)
             if now - last_note >= 300:
                 self.log(f"等着: 回忆{'写好了' if self.fork_ready else '还在写'}, 核账兵{'还没收完' if hold else '没拦着'}, 放行{'在' if rel else '还没有'}")
@@ -731,7 +791,10 @@ class Engine(Run):
         """接回后递【呼吸·完成】纸条让窗自己开口, 再等它说完(最多 wait_reply_s); 之后清掉放行信号."""
         try:
             lead = vb_notes.render("forced_back", None) if getattr(self, "forced", None) else ""   # 0.2.12: 撞线直接接回的, 窗可能没来得及跟对方说要呼吸
-            self.outbox.put(lead + self.graft_text("done", gap=self.gap_note(True)), tries=120, retry_s=3.0)
+            self.outbox.put(lead + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
+            gn = self.gap_count()
+            if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
+                self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0)
             t0 = time.time()
             while self.outbox.items and time.time() - t0 < 360:
                 self.outbox.flush()
@@ -871,6 +934,80 @@ def cmd_status(ns):
     return 0
 
 
+BUSY = ("starting", "writing", "ready", "grafting")
+WALLWATCH_GAP_S = 1800      # 同一会话撞墙巡查起过一回, 半小时内不再起
+
+
+def pane_wall_now(pane, path):
+    """撞墙巡查用: 这个窗格屏底有 CC 原样的撞墙行, 且会话文件已安静 WALL_QUIET_S. 读不到屏 = 没有."""
+    try:
+        r = tmux("capture-pane", "-p", "-t", pane)
+    except Exception:
+        return False
+    if getattr(r, "returncode", 1) != 0 or not screen_shows_wall(r.stdout or ""):
+        return False
+    try:
+        return time.time() - os.path.getmtime(path) >= WALL_QUIET_S
+    except OSError:
+        return False
+
+
+def wallwatch(now=None, spawn=None, wall=None, log=print):
+    """0.2.19 撞墙兜底(不靠钩子): 撞了墙的窗说不了话, 钩子多半也不响. 定时(systemd timer/cron)跑一回:
+    钩子最近一周见过的会话, 窗格还在、屏底是 CC 的撞墙行、没在呼吸 → 替它起一回呼吸(跟钩子到线起的是同一个引擎).
+    只做检测+起呼吸, 别的不碰. 返回起了几个."""
+    now = time.time() if now is None else now
+    wall = wall or pane_wall_now
+    if spawn is None:
+        import hook
+        spawn = hook.spawn_worker
+    d = seen_dir(create=False)
+    if not os.path.isdir(d):
+        return 0
+    rows = []
+    for f in os.listdir(d):
+        if not f.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                rows.append(json.load(fh))
+        except (OSError, ValueError):
+            continue
+    newest = {}
+    for r in rows:                       # 同一个窗格只认最近一次见到的会话(窗格换了会话, 旧的不算)
+        if now - float(r.get("at") or 0) > SEEN_TTL_S or not r.get("pane"):
+            continue
+        if r["pane"] not in newest or float(r.get("at") or 0) > float(newest[r["pane"]].get("at") or 0):
+            newest[r["pane"]] = r
+    n = 0
+    for pane, r in newest.items():
+        sid, path = r.get("sid"), r.get("path")
+        if not sid or not path or not os.path.isfile(path):
+            continue
+        st = read_state(sid)
+        ph = st.get("phase")
+        if ph in BUSY and pid_alive(st.get("pid")):
+            continue
+        if ph == "failed" and now < float(st.get("retry_after") or 0):
+            continue
+        if now - float(st.get("wallwatch_at") or 0) < WALLWATCH_GAP_S:
+            continue
+        if not wall(pane, path):
+            continue
+        write_state(sid, wallwatch_at=now)
+        log(f"撞墙巡查: {sid[:8]} 窗格 {pane} 撞墙了、没在呼吸 → 起一回呼吸")
+        spawn(sid, path, r.get("cwd") or "", pane)
+        n += 1
+    return n
+
+
+def cmd_wallwatch(ns):
+    n = wallwatch()
+    if ns.verbose or n:
+        print(f"撞墙巡查: 起了 {n} 回呼吸")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -882,8 +1019,11 @@ def main(argv=None):
     for n in ("undo", "status", "todo-done", "ready"):
         s = sub.add_parser(n)
         s.add_argument("--session", required=True)
+    w = sub.add_parser("wallwatch")
+    w.add_argument("--verbose", action="store_true")
     ns = ap.parse_args(argv)
-    return {"run": cmd_run, "undo": cmd_undo, "status": cmd_status, "todo-done": cmd_todo_done, "ready": cmd_ready}[ns.cmd](ns)
+    return {"run": cmd_run, "undo": cmd_undo, "status": cmd_status, "todo-done": cmd_todo_done, "ready": cmd_ready,
+            "wallwatch": cmd_wallwatch}[ns.cmd](ns)
 
 
 if __name__ == "__main__":

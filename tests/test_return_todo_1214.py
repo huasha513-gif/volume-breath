@@ -19,7 +19,7 @@ class ReturnTodo(unittest.TestCase):
     def test_done_note_keeps_old_points_and_adds_followup(self):
         t = N.render("done", None, **KW)
         for must in ("我回来了。", "留了从「h」起的原话", "这回新写的是卷 3", "再看一眼开头那份回忆是不是你自己的",
-                     "翻呼吸前跟对方对过的那份待办", "回来就办", "当场去办或派出去", "哪几件已经办了", "在等谁、等什么", "不许只说“回来了”就停"):
+                     "翻呼吸前跟对方对过的那份待办", "回来就办", "当场去办或派出去", "按那张单子原编号再说一遍", "办了/派出去了/在等谁、等什么", "不换说法不合并", "不许只说“回来了”就停"):
             self.assertIn(must, t)
         self.assertEqual(N.problems("done", t, N.load_limits()), [])
 

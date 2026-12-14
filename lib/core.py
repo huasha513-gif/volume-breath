@@ -3700,6 +3700,14 @@ class Run:
         except Exception as ex:
             self.log(f"补进待办正本出错 {type(ex).__name__}: {ex}(没补进的清单在 result.json 的 todo_gaps)")
 
+    def gap_count(self):
+        return len(getattr(self, "todo_gaps", None) or [])
+
+    def gap_where(self):
+        """0.2.19: 漏记单独那张纸条里"记在哪": 有中间文件就是它(醒来亲手归), 没有就是待办正本那一节."""
+        gp = self.gap_pending_path()
+        return gp if gp else f"待办正本{self.gap_title()}那一节"
+
     def gap_note(self, done):
         n = len(getattr(self, "todo_gaps", None) or [])
         if not n:

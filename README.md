@@ -175,6 +175,12 @@ VOLUME_BREATH_BOOK_KEY=backend  claude
 
 **没配待办本会自动建两本**：第一次呼吸时在 `<数据目录>/books/<项目名_哈希>/` 建「待办.md」「完结.md」，并在会话里提醒一次；用自己的两本，就在 config.json 里改 `todo_book` / `todo_done`。**一行配置就能关**：`"audit": false`（或环境变量 `BREATH_AUDIT=off`）——关了就只写回忆，不派兵、不建本子，也就没有这一项花费。
 
+## 撞墙兜底和 Claude Code 升级兼容（0.2.19）
+
+- **撞墙兜底**：窗要是直接撞了 Claude Code 的墙（屏底出现 `Context limit reached`），它说不了话，钩子多半也不响，到线起呼吸那一步就走不到。装一个定时任务每一两分钟跑一回 `breath wallwatch`：它看钩子最近一周见过的会话，屏底是 CC 原样的撞墙行、会话文件安静了、没在呼吸，就替它起一回呼吸（回忆写好后照撞线直接接回）。同一会话半小时内只起一回。systemd 例子：`ExecStart=/usr/bin/python3 <插件目录>/bin/breath wallwatch`，timer `OnUnitActiveSec=2min`。
+- **测过的 Claude Code 版本**（每一版都在隔离的小复制件上跑过一整轮呼吸，见下面的工具）：见本节末尾的名单。**名单外的版本先别升**：呼吸靠的是 CC 内部会话文件的写法，没写进官方文档，升级可能变。
+- **自己验新版**：`python3 tools/cc_compat_check.py --latest`（建议每天定时跑一回）。它把 npm 上最新版装进工地自己的目录（不碰你正在用的 CC），在一个隔离配置目录里现造一个几万 token 的小会话，窗、写卷、核账兵都用 Haiku（最便宜），自动走一整轮：到线开始 → 写卷 → 报整理好了/核账兵 → 对方一直不回 → 两张找人纸条 → 窗先说一声再放行 → 接回 → 完成纸条；再跑一回撞线直接接回。结果写进 `<数据目录>/cc_compat.json`；没过可以用 `--on-fail-cmd <命令…>` 报一声（那句话当最后一个参数）。要 tmux、npm 和一份可用的登录（只拷访问令牌，不拷刷新令牌）。
+
 ## 斜杠命令（由钩子直接办，不花模型一轮）
 
 - `/volume-breath:status`：当前阶段、最近一次呼吸的结果

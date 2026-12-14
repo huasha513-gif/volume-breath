@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.19
+- Say it before releasing: the second "reach" note (30 min) and the fallback note now tell the window to sort out the todos, first tell the other side "you haven't replied, I'm going to graft back, back in ten-odd seconds", and only then run the release command; the second reach note says "don't wait again after this".
+- Report back by the original numbers: step 3 of the done note now asks the window to go through the list it showed before breathing, by its original numbers, one line each: done / dispatched / waiting for whom and what - no rewording, no merging.
+- After a forced graft (force line or wall), the audit worker's late note uses new wording (`audit_back_forced` / `audit_fail_forced`): no "do you agree?", no release command - "we never went over the todos this time, list them now and ask if anything is missing"; `forced_back` gains a line to the same effect.
+- If the audit worker returns after the second reach note was already delivered, its "only release when the other side agrees" would cancel the reach note and the window would wait forever: 60 s after that audit note, if the other side still hasn't said anything, the second reach note is delivered once more.
+- Gaps found after grafting are delivered as their own note (`gap.txt` existed but was never sent) instead of being folded into the done note.
+- Wall watch without hooks: a window that hits Claude Code's wall can't talk and its hooks usually don't fire. New command `breath wallwatch` (run it from a systemd timer or cron every minute or two): for sessions the hooks saw in the last week (the hook now records "which session is in which tmux pane" under `<data dir>/seen/`), if the bottom of the pane shows Claude Code's exact wall line, the session file is quiet and no breath is running, it starts one. At most once per session per half hour. Detection and start only.
+- Claude Code upgrade check: `tools/cc_compat_check.py` installs a new Claude Code into its own work directory (no window is upgraded), builds a fresh session of a few tens of thousands of tokens in an isolated config directory (window, writer and audit worker all on Haiku), and runs a full breath - start, write, audit, two reach notes, say-then-release, graft, done note; `--scenario forced` checks the forced graft path. Results go to `<data dir>/cc_compat.json`; on failure it runs `--on-fail-cmd`. Run `--latest` once a day; versions already tested are skipped.
+
 ## 0.2.18
 - After grafting back, the window no longer stops at "I'm back": when listing todos it marks the ones the other side asked to handle right after return; the graft note now tells it to reread the todo list agreed before breathing, do or dispatch the return-now items at once, then report once which are done or dispatched and which are waiting on whom. The graft note became longer and goes through the long-note file.
 

@@ -114,6 +114,7 @@ def sentinel(ev, d):
     sid, path, cwd = d.get("session_id"), d.get("transcript_path"), d.get("cwd")
     if not sid or not path or not eng.in_tmux():
         return
+    eng.mark_seen(sid, path, cwd, os.environ.get("TMUX_PANE"))
     cfg = cfgmod.load(cwd)
     st = check_stale(sid, eng.read_state(sid))
     msgs = pop_messages(st, sid)

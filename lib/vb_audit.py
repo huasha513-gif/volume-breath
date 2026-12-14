@@ -400,6 +400,8 @@ class Auditor:
         self.bound = None          # 0.2.10 R2: 核过的范围 {"human": 起兵时最后一句对方的话, "books": 收工放锁前各本的样子}
         self.lock_wait_since = None
         self.lock_told = False
+        self.finished_at = None
+        self.forced = None         # 0.2.19: 引擎撞线/撞墙直接接回时记下缘由; 之后交回的纸条换口径(不问同意、不放行)
 
     # —— 纸条 ——
     def note(self, kind, **kw):
@@ -552,15 +554,17 @@ class Auditor:
             self.bound["books"] = vb_cycle.books_state([self.books.get("todo"), self.books.get("done"), self.books.get("gap")])
         self._release_lock()
         self.finished = True
+        self.finished_at = getattr(self, "now", time.time)()
         self.result = {"ok": True, "text": text}
-        self.note("audit_back", summary=summarize(text) + ("（退到了本版自带 Sonnet）" if self.fell_back else ""), path=self.au["result"])
+        self.note("audit_back_forced" if self.forced else "audit_back", summary=summarize(text) + ("（退到了本版自带 Sonnet）" if self.fell_back else ""), path=self.au["result"])
 
     def finish_fail(self, why):
         self._release_lock()
         self.finished = True
+        self.finished_at = getattr(self, "now", time.time)()
         self.result = {"ok": False, "why": why}
         wd = self.au["wd"] if self.au else "(没建工地)"
-        self.note("audit_fail", why=why, path=wd)
+        self.note("audit_fail_forced" if self.forced else "audit_fail", why=why, path=wd)
 
     def poll(self):
         rc = self.proc.poll()
