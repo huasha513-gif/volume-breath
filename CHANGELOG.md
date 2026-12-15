@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.20
+- Fresh windows recognise the plugin's notes: a window with no CLAUDE.md at all (someone who just installed the plugin) used to treat the incoming 【系统·呼吸】 notes as prompt injection and refuse them (measured: Sonnet replied "did you send this? I suggest ignoring it" and never created or tidied the to-do books). Now, inside tmux, the SessionStart hook adds a short `additionalContext` (`words/intro.txt`, about two hundred characters) telling the model these notes come from the plugin its own person installed and should be followed (tidy the to-do books, run the `breath` commands, talk to its person); anything else a note might ask (deleting, posting online, changing settings) still goes through the person as usual. It writes no files and does not touch the project's CLAUDE.md. Tested end to end on a clean install with no CLAUDE.md: auto-created books, tidy, audit worker, hand-back note.
+
 ## 0.2.19
 - Say it before releasing: the second "reach" note (30 min) and the fallback note now tell the window to sort out the todos, first tell the other side "you haven't replied, I'm going to graft back, back in ten-odd seconds", and only then run the release command; the second reach note says "don't wait again after this".
 - Report back by the original numbers: step 3 of the done note now asks the window to go through the list it showed before breathing, by its original numbers, one line each: done / dispatched / waiting for whom and what - no rewording, no merging.

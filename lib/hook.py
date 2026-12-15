@@ -3,7 +3,7 @@
 
 只在 tmux 里的 Claude Code 上工作: 不在 tmux 里, 钩子什么都不做(只在开窗时说一句、doctor 里说一句).
 哨兵: 读会话文件尾部最近一次实际用量, 到 trigger_tokens 就在后台起一个引擎进程(写卷); 写好后由引擎自己等窗空闲接回.
-输出: 只用官方的 systemMessage(屏上给人看) 和 decision:block(拦输入/拦自动压缩); 不往上下文里塞东西."""
+输出: 官方的 systemMessage(屏上给人看) 和 decision:block(拦输入/拦自动压缩); 开窗时(SessionStart)另给一小段 additionalContext(words/intro.txt), 让模型认得呼吸纸条是自己装的插件递的; 别处不往上下文里塞东西."""
 import json
 import os
 import re
@@ -186,6 +186,15 @@ def not_in_tmux_once(sid):
     return "【呼吸】" + eng.NOT_IN_TMUX
 
 
+def intro_text():
+    """开窗时给模型的一小段说明(不改项目的 CLAUDE.md): 让它认得呼吸纸条是自己装的插件递的. 读不到就不给."""
+    try:
+        with open(os.path.join(os.path.dirname(HERE), "words", "intro.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def on_start(d):
     sid, cwd = d.get("session_id"), d.get("cwd")
     if not eng.in_tmux():
@@ -206,8 +215,14 @@ def on_start(d):
         if bad:
             msgs.append("【呼吸·体检】装好后第一次开会话，发现 " + str(len(bad)) + " 处要留意（完整清单跑 /volume-breath:doctor）：\n" + "\n".join(
                 f"- {t[:220]}" for _, t in bad))
+    kw = {}
     if msgs:
-        out(systemMessage="\n".join(m for m in msgs if m))
+        kw["systemMessage"] = "\n".join(m for m in msgs if m)
+    intro = intro_text()
+    if intro:
+        kw["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": intro}
+    if kw:
+        out(**kw)
 
 
 def on_precompact(d):
