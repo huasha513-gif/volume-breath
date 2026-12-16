@@ -22,6 +22,7 @@ import time
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 KIND_PLAN = (("④", 3), ("⑤", 3), ("①", 2))
+QUIZ_MIN_QS = 3   # 可出题少于这么多道 = 不判(题太少, 过不过都说明不了什么), 记一笔"跳过"
 COL_RE = re.compile(r"^([①②③④⑤])\S")
 TS_PAT = r"20\d\d-\d\d-\d\d(?: \d\d:\d\d(?::\d\d)?)?"
 TS_RE = re.compile(r"(" + TS_PAT + r")")
@@ -288,8 +289,7 @@ def run_quiz(door, block, vdir, answerer, n=8, min_ok=6, rng=None, seed=None, mo
     pool = collect_pool(vdir, full_keep=full_keep, skip_vols=skip_vols)
     picked = sample_items(pool, block, n, rng)
     qs = [build_question(it) for it in picked]
-    if 0 < len(qs) < n:
-        min_ok = max(1, -(-min_ok * len(qs) // n))
+    min_ok = min(min_ok, len(qs)) if qs else min_ok     # 及格线 = min(原线, 可出题数): 卷里原话少只出得了 5 题时, 不再拿 6 道的线判 5/5 不过
     for q in qs:
         src = q.get("quote") or q["snippet"]
         q["in_block"] = src in block
@@ -298,6 +298,11 @@ def run_quiz(door, block, vdir, answerer, n=8, min_ok=6, rng=None, seed=None, mo
            "pool": {k: len(v) for k, v in pool.items()}}
     if not qs:
         rec.update(score=0, passed=None, error="没抽到题(卷里没有可用的①④⑤条)", items=[])
+        _append(vdir, rec, write)
+        return rec
+    if len(qs) < QUIZ_MIN_QS:
+        rec.update(score=0, passed=None, skipped=True, items=[],
+                   error=f"可出题只有 {len(qs)} 道(少于 {QUIZ_MIN_QS} 道), 跳过不判")
         _append(vdir, rec, write)
         return rec
     text, meta = answerer(SYSTEM, build_prompt(block, qs))

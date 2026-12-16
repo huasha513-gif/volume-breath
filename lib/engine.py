@@ -867,7 +867,8 @@ class Engine(Run):
             self.save()
             self.st(quiz=q, quiz_shown=False)
             self.log(f"背书考: {rec['score']}/{rec['n']}(线 {rec['min']}) "
-                     f"{'过' if rec['passed'] else ('没过' if rec['passed'] is False else '没考成')}")
+                     f"{'过' if rec['passed'] else ('没过' if rec['passed'] is False else '没考成')}"
+                     f"{'; ' + str(rec['error']) if rec.get('error') else ''}")
         except Exception as ex:
             self.log(f"背书考出错 {type(ex).__name__}: {ex}(不拦呼吸)")
 
