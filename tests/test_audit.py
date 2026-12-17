@@ -293,6 +293,29 @@ class Net(Base):
         a.tick()
         self.assertEqual(len(self.said), 1)
 
+    def test_net_min_zero_turns_the_net_off(self):
+        # 0.2.24: todo_net_min=0 真能关: 再久也不提醒、不替窗起兵; 窗自己报了照样起兵
+        a = self.auditor(self.cfg(todo_net_min=0), self.own_books(), direct=False)
+        self.t[0] += self.Q * 10
+        a.tick()
+        self.t[0] += self.Q * 10
+        a.tick()
+        self.assertEqual(self.said, [])
+        self.assertFalse(a.spawned)
+        A.mark_reported("sid1", now=self.t[0] + 1)
+        self.t[0] += 2
+        a.tick()
+        self.assertTrue(a.spawned)
+        self.run_to_end(a)
+
+    def test_net_min_unset_defaults_to_five(self):
+        c = self.cfg()
+        c.pop("todo_net_min", None)
+        a = self.auditor(c, self.own_books(), direct=False)
+        self.t[0] += self.Q + 1
+        a.tick()
+        self.assertEqual(len(self.said), 1)
+
     def test_report_after_remind_stops_the_net(self):
         a = self.auditor(self.cfg(), self.own_books(), direct=False)
         self.t[0] += self.Q + 1

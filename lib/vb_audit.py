@@ -617,9 +617,11 @@ class Auditor:
         if vb_flow.signal_valid(rep, self.started_at):
             self.start("窗报了整理好了")
             return True
-        step = vb_flow.todo_net_step(
+        net_min = self.cfg.get("todo_net_min")
+        net_min = 5.0 if net_min is None else float(net_min)        # 0.2.24: 没配 = 5; 0(或负数) = 关掉兜底网, 只等窗自己报整理好了
+        step = None if net_min <= 0 else vb_flow.todo_net_step(
             started_at=self.started_at, ready_at=self.ready_at, todo_done_at=rep, now=t, audit_on=True, reminded_at=self.reminded_at,
-            spawned=self.spawned, quiet_s=float(self.cfg.get("todo_net_min") or 5) * 60,
+            spawned=self.spawned, quiet_s=net_min * 60,
             book_mtime=_mtime(self.books["todo"]), last_talk_at=_mtime(self.path), busy=bool(self.busy_fn and self.busy_fn()))
         if step == "remind":
             self.reminded_at = t

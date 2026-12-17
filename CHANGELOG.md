@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.2.24
+- Docs and one config fix: README now describes the breath flow as the code runs it (start note with four items and no item list; item list and consent question only in the audit hand-back note; reach notes and gentle re-ask; fallback note; completion note with summary-words version line), covers `wallwatch` and `run` in the command list, and fixes version references. `todo_net_min` set to `0` now really turns the safety net off (unset still means 5).
 ## 0.2.23
 - Default `trigger_tokens` raised from 850000 to 880000 (`fallback_tokens` stays 900000, `force_tokens` still follows `fallback_tokens` when unset); README table, example JSON and prose updated to match. Existing config files that set their own values are unaffected.
 ## 0.2.22

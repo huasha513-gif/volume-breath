@@ -53,7 +53,7 @@ DEFAULTS = {
     "audit_timeout": 3600,           # 兵最多跑多久(秒); 超了停掉、交一张"没跑成"的纸条、接着呼吸
     "audit_root": None,              # 兵的工地(备份、提示词、交回单); None = <数据目录>/audit
     "audit_prompt": None,            # 兵的提示词模板; None = 插件自带 words/audit_prompt.md
-    "todo_net_min": 5,               # 兜底网"看动静": 回忆写好后, 待办本、窗、人都安静这么多分钟还没报整理好 → 提醒; 提醒后再安静这么久 → 程序替窗起兵
+    "todo_net_min": 5,               # 兜底网"看动静": 回忆写好后, 待办本、窗、人都安静这么多分钟还没报整理好 → 提醒; 提醒后再安静这么久 → 程序替窗起兵; 0 = 关掉兜底网(只等窗自己报), 没配 = 5
     "quiz": True,
     "quiz_model": "sonnet",
     "quiz_n": 8,
