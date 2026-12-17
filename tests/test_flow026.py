@@ -58,7 +58,7 @@ class Base(unittest.TestCase):
 class Numbers(unittest.TestCase):
     def test_defaults(self):
         d = config.DEFAULTS
-        self.assertEqual((d["trigger_tokens"], d["fallback_tokens"], d["keep_raw"]), (850000, 900000, 300000))
+        self.assertEqual((d["trigger_tokens"], d["fallback_tokens"], d["keep_raw"]), (880000, 900000, 300000))
         self.assertEqual((d["graft_settle_s"], d["grace_s"], d["wait_reply_s"]), (25, 3.5, 240))
         self.assertEqual((d["reach_text_s"], d["reach_call_s"]), (900, 900))
         for gone in ("confirm_before_graft", "graft_wait_s"):

@@ -8,7 +8,7 @@ import sys
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DEFAULTS = {
-    "trigger_tokens": 850000,        # 会话上下文(最近一轮实际送入的 token + 那一轮写出来的 token, 0.2.11 起跟 CC 一样算)到这个数就开始呼吸
+    "trigger_tokens": 880000,        # 会话上下文(最近一轮实际送入的 token + 那一轮写出来的 token, 0.2.11 起跟 CC 一样算)到这个数就开始呼吸
     "fallback_tokens": 900000,       # 兜底线: 用量到这儿、对方还没放行, 再递一张兜底纸条(窗自己把待办捋全、没问题就放行); 设成 0 = 不发
     "force_tokens": None,            # 0.2.11: 强制线: 回忆写好后用量到这儿(或窗里出现 "Context limit reached"), 不再等放行和核账兵, 直接接回(核账兵照跑, 交回照递); None = 跟 fallback_tokens 一样; 0 = 不设(只看撞墙)
     "graft_cap": None,               # 0.2.10: 接回后上下文的目标上限(留下的原话 + 回忆块 + 新贴的开场包); None = 回忆块+开场包+1.25×keep_raw 自动推

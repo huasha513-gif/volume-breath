@@ -2913,7 +2913,7 @@ class Run:
                  + (f"; 选这一档: {p['cut_why']}" if p.get("cut_why") and p["cut_kind"] == "sentence" else "")
                  + ("; ⚠ 三档都没找到合法头, 走了老兜底, 留量超过了可留上限" if over else ""))
         wc = getattr(self, "wcfg", None) or {}
-        tt = getattr(a, "trigger_tokens", None) or (wc.get("breath_at") or 850000 if wc else None)
+        tt = getattr(a, "trigger_tokens", None) or (wc.get("breath_at") or 880000 if wc else None)
         if tt and p["graft_cap"] >= GRAFT_NEAR_TRIGGER * tt:
             self.log(f"⚠ 接回后目标上限 {p['graft_cap']} 离触发线 {tt} 太近(≥ {GRAFT_NEAR_TRIGGER:.0%}): 接回后用量可能仍在触发线附近, 会很快再呼吸一回; 建议把 graft_cap 配到触发线的 {GRAFT_NEAR_TRIGGER:.0%} 以下")
         if p["cut_kind"].startswith("fallback"):

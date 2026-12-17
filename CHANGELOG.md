@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.2.23
+- Default `trigger_tokens` raised from 850000 to 880000 (`fallback_tokens` stays 900000, `force_tokens` still follows `fallback_tokens` when unset); README table, example JSON and prose updated to match. Existing config files that set their own values are unaffected.
 ## 0.2.22
 - Breathing now reports which summary-words version it used to write the memory: the first line of the [呼吸·完成] (breath-complete) note reads "this time the memory was written with summary words vX (file ...)". If that version differs from the `words/summary_words.md` shipped with the plugin (your config still points at an older file), a second line warns: "the plugin ships vY, your config has not caught up; change `words` in the config to switch". `breath doctor` reports the same two things (the version, and the comparison with the shipped one). The version is detected the same way as the "summary words vX" line in the breath log (file name plus the first "v<number>" in the first 400 characters); if it cannot be told, it says "version unknown". The line is prepended by the program, so it does not count against the length limit of the `done` wording. Test: `tests/test_words_version_0222.py`.
 ## 0.2.21

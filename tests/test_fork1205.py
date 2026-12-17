@@ -122,7 +122,7 @@ class NearTrigger(Env):
         self.assertTrue(any(k == "warn" and "graft_cap" in m for k, m in out), out)
 
     def test_doctor_ok_when_cap_has_margin(self):
-        out = self.check({"trigger_tokens": 850000, "graft_cap": 400000})
+        out = self.check({"trigger_tokens": 880000, "graft_cap": 400000})
         self.assertTrue(any(k == "ok" and "graft_cap" in m for k, m in out), out)
 
 
