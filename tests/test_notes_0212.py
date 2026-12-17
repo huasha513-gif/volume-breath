@@ -29,6 +29,7 @@ class ForcedBack(unittest.TestCase):
             outbox=types.SimpleNamespace(items=[], put=lambda t, **kw: said.append(t), flush=lambda: None), said=said)
         e.graft_text = lambda kind, **kw: "【呼吸·完成】接回了"
         e.gap_note = lambda *_: ""
+        e.words_note = lambda: ""   # 0.2.22: 摘要词版本那句另有测试(test_words_version_0222)
         return e
 
     def run_done(self, e):

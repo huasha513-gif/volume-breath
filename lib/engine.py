@@ -787,11 +787,22 @@ class Engine(Run):
                 resumed=True, shown=False, quiz=None, quiz_shown=False, verify=verify)
 
     # —— 接回后: 背书考 ——
+    def words_note(self):
+        """0.2.22: 【呼吸·完成】最前面说一句这回写回忆用的哪版摘要词; 跟插件自带版不一样再加一句警告. 出错不拦呼吸."""
+        try:
+            return vb_notes.words_version_note(self.args.words, getattr(self, "words_version", None))
+        except Exception as ex:
+            self.log(f"摘要词版本那一句没生成 {type(ex).__name__}: {ex}(不拦呼吸)")
+            return ""
+
     def deliver_done(self):
         """接回后递【呼吸·完成】纸条让窗自己开口, 再等它说完(最多 wait_reply_s); 之后清掉放行信号."""
         try:
             lead = vb_notes.render("forced_back", None) if getattr(self, "forced", None) else ""   # 0.2.12: 撞线直接接回的, 窗可能没来得及跟对方说要呼吸
-            self.outbox.put(lead + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
+            vnote = self.words_note()   # 0.2.22: 【呼吸·完成】最前面: 这回写回忆用的哪版摘要词(版本跟插件自带的不一样再加一句警告)
+            if lead and vnote and not lead.endswith("\n"):
+                lead += "\n"
+            self.outbox.put(lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
             gn = self.gap_count()
             if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
                 self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0)

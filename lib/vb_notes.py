@@ -7,6 +7,7 @@
 """
 import json
 import os
+import re
 
 LIB = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DIR = os.path.join(os.path.dirname(LIB), "words", "notes")
@@ -69,6 +70,61 @@ def render(kind, notes_dir=None, **kw):
     if HUMAN and HUMAN != DEFAULT_HUMAN:
         text = text.replace(DEFAULT_HUMAN, HUMAN)
     return text
+
+
+# —— 0.2.22: 写回忆用的是哪一版摘要词, 跟插件自带的比 ——
+BUNDLED_WORDS = os.path.join(os.path.dirname(LIB), "words", "summary_words.md")
+WORDS_VER_RE = re.compile(r"v\d+(?:\.\d+)*")   # 跟 core.Run.prepare_write 认版本的写法一致: 文件名 + 内容前 400 字里头一个 v 几
+UNKNOWN_VER = "版本不详"
+
+
+def detect_words_version(path):
+    """从摘要词文件名和内容前 400 字认出 v 几(同 core 写进 run.log 的那个); 认不出/读不到 = "版本不详"."""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            head = f.read(400)
+    except (OSError, TypeError):
+        head = ""
+    m = WORDS_VER_RE.search(os.path.basename(str(path or "")) + " " + head)
+    return m.group(0) if m else UNKNOWN_VER
+
+
+def _ver_key(v):
+    nums = [int(x) for x in re.findall(r"\d+", v or "")]
+    while nums and nums[-1] == 0:
+        nums.pop()
+    return tuple(nums)
+
+
+def words_version_info(words_path, version=None, bundled_path=None):
+    """写回忆用的摘要词 vs 插件自带的 → dict(version, path, bundled_version, bundled_path, differs).
+    version 缺省 = 从文件认; 给了就用给的(core 里配置 words_version 覆盖过的). 自带版认不出 = 比不了, differs=False."""
+    bundled_path = bundled_path or BUNDLED_WORDS
+    ver = version or detect_words_version(words_path)
+    bver = detect_words_version(bundled_path)
+    differs = bver != UNKNOWN_VER and (ver == UNKNOWN_VER or _ver_key(ver) != _ver_key(bver))
+    return {"version": ver, "path": str(words_path), "bundled_version": bver, "bundled_path": bundled_path, "differs": differs}
+
+
+def words_warning(info):
+    """版本不一样时那一句(一样/比不了 = 空串)."""
+    if not info["differs"]:
+        return ""
+    if info["version"] == UNKNOWN_VER:
+        return f"⚠️ 插件自带的是 {info['bundled_version']}，你这份认不出版本号（配置单可能没跟上），要换就改 config 的 words"
+    return f"⚠️ 插件自带的是 {info['bundled_version']}，你的配置单没跟上，要换就改 config 的 words"
+
+
+def words_version_sentence(info):
+    return f"这回写回忆用的是 摘要词 {info['version']}（文件 {info['path']}）"
+
+
+def words_version_note(words_path, version=None, bundled_path=None):
+    """接回纸条(【呼吸·完成】)最前面加的一两行(带换行结尾). 头一行以【呼吸·完成】起头: 程序递的纸条靠这个头不被当成人说的话."""
+    info = words_version_info(words_path, version, bundled_path)
+    out = "【呼吸·完成】" + words_version_sentence(info) + "\n"
+    w = words_warning(info)
+    return out + (w + "\n" if w else "")
 
 
 def problems(kind, text, limits=None):

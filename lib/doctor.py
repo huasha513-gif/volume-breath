@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import engine  # noqa: E402
+import vb_notes  # noqa: E402
 import vb_audit  # noqa: E402
 
 OURS = "volume-breath"
@@ -162,6 +163,17 @@ def check(cwd=None, env=None):
             out.append(("warn", f"graft_cap({gc}) 离触发线 {tt} 太近(≥ {core_near():.0%}): 接回后用量可能仍在触发线附近, 会很快再呼吸一回; 建议配到触发线的 {core_near():.0%} 以下"))
         else:
             out.append(("ok", f"graft_cap {gc}: 接回后目标上限, 离触发线 {tt} 有余量"))
+    wp = os.path.expanduser(cfg["words"])
+    if not os.path.isfile(wp):
+        out.append(("bad", f"写回忆的摘要词文件不在: {wp}(config 的 words)"))
+    else:
+        wi = vb_notes.words_version_info(wp)
+        out.append(("info", vb_notes.words_version_sentence(wi).replace("这回写回忆用的是", "写回忆用的是")
+                    + f"；插件自带 {wi['bundled_version']}（{wi['bundled_path']}）"))
+        if wi["differs"]:
+            out.append(("warn", vb_notes.words_warning(wi)))
+        elif wi["bundled_version"] != vb_notes.UNKNOWN_VER:
+            out.append(("ok", f"摘要词版本跟插件自带的一致（{wi['version']}）"))
     pf = [os.path.expanduser(p) for p in cfg["persona_files"]]
     have = [p for p in pf if os.path.isfile(p)]
     out.append(("info", f"写卷时带上的人设文件(只读): {have or '没有(没有人设也能写, 口吻用中性的)'}"))
