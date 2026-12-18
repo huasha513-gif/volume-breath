@@ -4,7 +4,7 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.25）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.26）
 
 长会话越聊越长，Claude Code 自带的自动压缩会把前面的事一把揉成一段摘要：规矩、答应过的事、对方的原话、定过的数，都可能在里面走样。
 这个插件换一种办法：**会话快满时，把最老的一段原话，用同一个模型直接写成一"卷"（五栏：规矩 / 答应的事 / 按天发生了什么 / 对方的原话 / 对方定过的数），程序逐字核对原话和数字；旧卷一字不改；然后把"回忆块"接回会话，让窗口降下来。** 一次叫一次"呼吸"。
@@ -22,7 +22,7 @@
 | 部件 | 作用 |
 |---|---|
 | 哨兵（Stop / PostToolUse 钩子） | 每轮看一眼会话用量，到触发线就在后台叫起写卷 |
-| 写卷 | 直调 `claude -p --no-session-persistence --tools ""`，带"摘要词 v1.4"（`words/summary_words.md`）。程序核：字数上限、禁词、④⑤逐字对原话、来源标签、取代标记、更正账、"最近我们怎么样"一行；遇到接口拒绝自动重试 |
+| 写卷 | 直调 `claude -p --no-session-persistence --tools ""`，带"摘要词 v1.5"（`words/summary_words.md`）。程序核：字数上限、禁词、④⑤逐字对原话、来源标签、取代标记、更正账、"最近我们怎么样"一行；遇到接口拒绝自动重试 |
 | 卷册 | 新卷追加，最老的卷在超出门槛时整卷归档；旧卷不改 |
 | 接回 | 备份 → 核对前缀 sha → 往会话文件末尾追加两行（分界线 + 回忆块）→ 整份重新解析核对，不对就截回 → 重新读档 |
 | 背书考 | 一个没有任何记忆的无头 Sonnet 只读回忆块，答 8 道题（逐字对）；过线 6/8（题少时线 = 可出题数，少于 3 道不判） |
@@ -233,7 +233,7 @@ hooks/hooks.json            SessionStart / UserPromptSubmit / PostToolUse / Stop
 commands/{status,undo,doctor}.md
 bin/breath                  命令行入口
 lib/{core,engine,hook,config,doctor,quiz,vb_audit,vb_flow,vb_health,vb_notes,vb_session,vb_load,vb_imgsize}.py
-words/summary_words.md      摘要词 v1.4（已去掉任何专有人名）
+words/summary_words.md      摘要词 v1.5（已去掉任何专有人名）
 words/audit_prompt.md       核账兵的提示词
 words/notes/               递给窗的纸条文案
 CHANGELOG.md
