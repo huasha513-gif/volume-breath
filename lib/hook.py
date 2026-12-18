@@ -18,6 +18,7 @@ import engine as eng  # noqa: E402
 from core import OVERHEAD_MAX_TOKENS as OVERHEAD_MAX  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
+import vb_health  # noqa: E402
 from vb_session import last_usage  # noqa: E402
 
 CMD_RE = re.compile(r"^\s*/volume-breath:(status|undo|doctor)\b", re.I)
@@ -91,8 +92,9 @@ def verify_graft(sid, st, path):
         real = int(use) - (int(v["est_graft"]) - int(v.get("overhead_used") or 0))
         eng.write_calib(sid, overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
     eng.write_state(sid, verify={**v, "done": True, "post": use, "verdict": verdict, "why": why})
+    fat = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), v.get("usage_over") or 0)   # 0.2.25 体检: 屏上也说一声
     if verdict == "ok":
-        return f"【呼吸·核过了】接回生效：{why}。"
+        return f"【呼吸·核过了】接回生效：{why}。" + (f"\n【呼吸·体检】接回后的真用量 {use}，{fat}；回忆块或留下的原话比估的胖，值得查一下。" if fat else "")
     if verdict == "fail":
         return f"【呼吸·请看一眼】接回后用量没见降（{why}），接回可能没生效；要撤回可输入 /volume-breath:undo。"
     return f"【呼吸·请看一眼】接回了，但从用量看不出生没生效（{why}）；看看开头那份回忆在不在。"

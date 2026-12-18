@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.25
+- **归档不再被"一件找不到"整回卡住（修毛病）**：以前要归档的卷里只要有一件没办完的②在待办本 / 完结本 / 漏记文件里找不到，这一回就整回不归档；而很短的条目（抽不出 3 个四字片段）哪怕原样记在账上也永远"找不到"，于是归档一回一回全被卡住，现役卷只增不减，回忆块越来越胖。现在：①卷照样归档，找不到的那几件跟每回呼吸核出的漏记走同一条路——接回落盘时原样记进漏记那一处（之后就算"在账上"），接回纸条里点名请窗归位；归档卷眼前那份②里没办完的原行照搬，这几件不会从眼前消失。②认账放宽两处：原行整行照搬在账上直接算有；一件总共不到 3 个片段的，有几个对上几个才算（一个片段都抽不出的只认原行照搬）。想要老规矩：配置 `archive_hold_on_missing: true`。
+- **升级后要是已经攒了一堆现役卷**：归档从下一回呼吸起恢复，每回最多归 `archive_max` 卷（新配置项，缺省 2，就是以前写死的那个数）；想快点追平，把它临时调大（比如 10），追平后改回来。
+- **体检（新）**：每回接回程序自己比一比，不对劲就在【呼吸·完成】纸条最前面加一段【呼吸·体检】点名、请窗去查并跟对方说一声：归档连续 `health_archive_fail_runs` 回（缺省 2）没归成；现役卷（不算老式卷）多过 `health_active_max`（缺省 = `archive_full_keep` + 3）；留下的原话里思考块占到 `health_think_share`（缺省 0.10）以上（估量把它们算进去了，重新读档后多半不再送，实际留下的比估的少）；归档时有②对不上账。另有一样要等窗回了话才量得到——接回后头一次真请求的用量比估的多出 `health_usage_over`（缺省 0.10）以上、或超过 `graft_cap`——这时另递一张【呼吸·体检】，屏上【呼吸·核过了】那句后面也带一句。每回接回往卷册目录 `health.jsonl` 追加一行（数"连续几回"用）。`health_check: false` 整个关掉。体检只量只报，不改估量、不改留多少原话。
+- **撞墙巡查带上会话自己的配置（修毛病）**：钩子见到会话时把当时的 `VOLUME_BREATH_CONFIG` 记进 `seen/` 记录，`breath wallwatch` 替它起呼吸时用同一份。以前巡查一律用缺省那份配置，一个数据目录下按会话指不同配置的，撞墙时会拿错待办本。
+- 漏记纸条的"新卷里有 N 件"改成"卷里有 N 件"（归档时核出的也走这张）。新增文件 `lib/vb_health.py`、`words/notes/health.txt`、`words/notes/health_usage.txt`；测试 `tests/test_archive_gate_0225.py`、`tests/test_health_0225.py`。
+
 ## 0.2.24
 - Docs and one config fix: README now describes the breath flow as the code runs it (start note with four items and no item list; item list and consent question only in the audit hand-back note; reach notes and gentle re-ask; fallback note; completion note with summary-words version line), covers `wallwatch` and `run` in the command list, and fixes version references. `todo_net_min` set to `0` now really turns the safety net off (unset still means 5).
 ## 0.2.23

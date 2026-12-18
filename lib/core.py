@@ -220,6 +220,11 @@ def _lean(d, idx):
         chars = 0
     r = {"uuid": d["uuid"], "parent": d.get("parentUuid"), "type": d.get("type"), "subtype": d.get("subtype"),
          "idx": idx, "ts": d.get("timestamp"), "chars": chars}
+    if d.get("type") == "assistant" and m and isinstance(m.get("content"), list):
+        tk = sum(len(json.dumps(_strip_media(b), ensure_ascii=False)) for b in m["content"]
+                 if isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))
+        if tk:
+            r["think"] = tk            # 0.2.25 体检用: 这条里思考块占多少字(只量, 估量和保留名单都不变)
     if d.get("type") == "assistant" and m and not str(m.get("model") or "<").startswith("<"):
         us = m.get("usage") or {}
         total = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
@@ -2481,13 +2486,20 @@ def todo_keys(text):
 
 
 def todo_found(text, book):
-    """这一件在待办账上找不找得到: 编号对上算有; 没编号(或编号对不上)的, 至少 TODO_MIN_HITS 个四字片段/英文数字词对上才算有."""
+    """这一件在待办账上找不找得到: 编号对上算有; 原行照搬在账上算有; 再不然至少 TODO_MIN_HITS 个四字片段/英文数字词对上才算有
+    (这一件总共不到这么多片段的, 全对上才算; 一个片段都抽不出的只认原行照搬)."""
     ids, grams = todo_keys(text)
     hit = [i for i in ids if i in book]
     if hit:
         return True, f"编号 {hit[0]}"
+    # 0.2.25: 原行整行照搬在账上(漏记那一处就是这么记的)直接算有; 很短的一件凑不出 TODO_MIN_HITS 个片段时, 有几个片段就要对上几个
+    # (以前一律要 3 个: 短条目哪怕原样记在账上也永远"找不到", 归档就被它一回一回卡住)
+    first = re.sub(r"^[\s\-*•]+", "", (text.split("\n", 1)[0] if text else "")).strip()
+    if len(first) >= 6 and first in book:
+        return True, "原行照搬在账上"
     n = sum(1 for g in grams if g in book)
-    return n >= TODO_MIN_HITS, f"片段对上 {n}/{len(grams)}"
+    need = min(TODO_MIN_HITS, len(grams))
+    return (need > 0 and n >= need), f"片段对上 {n}/{len(grams)}"
 
 
 # 规矩: 过期的失效的都算都挪, 只是挪一定要有日期. 归档卷眼前那份②里已经办完/作废的, 回忆块里不再摆(原卷一字不改), 拿掉的记进 closed2.jsonl
@@ -2922,7 +2934,22 @@ class Run:
             self.log(f"保留段里有会话开场包/用量探针约 {p['est_dropped']}(接回后系统会重新贴一份新的), 不进保留名单, 上面的保留量没算它")
         self.result.update(plan=p, model=model)
         self.plan_volumes()
+        self.think_stats()
         self.save()
+
+    def think_stats(self):
+        """0.2.25 体检用: 留下段里思考块占多少(估量把它们算进去了; 重新读档以后 Claude Code 多半不再送它们). 只量不改, 出错不拦."""
+        try:
+            recs = [self.sess.recs[u] for u in self.plan_chain[self.p["head_pos"]:]]
+            recs = [r for r in recs if not r.get("drop")]
+            chars = sum(r.get("chars", 0) for r in recs)
+            think = sum(r.get("think", 0) for r in recs)
+            share = (think / chars) if chars else 0.0
+            self.p["think_share"], self.p["think_est"] = round(share, 4), int((self.p.get("est_keep") or 0) * share)
+            if think:
+                self.log(f"留下段里思考块约占 {share * 100:.1f}%(估约 {self.p['think_est']} token; 估量算了它们, 重新读档后多半不再送)")
+        except Exception as ex:
+            self.log(f"量留下段的思考块出错 {type(ex).__name__}: {ex}(不拦呼吸)")
 
     def plan_volumes(self):
         """读卷册, 核对它跟窗里现在的回忆块是不是一回事; 没有卷册而会话里有老式回忆 → 原样收成第 1 卷(先暂存)."""
@@ -3537,18 +3564,35 @@ class Run:
             return
         self.log(f"超了门槛, 最老的 {len(pick)} 卷整卷归档: 卷 {[e['vol'] for e in pick]}(归档后现役约 {remain} token)")
         miss = self.todo_missing(pick)
-        if miss:   # 归档前, 卷里每条没办完的②都得在待办账上找得到; 找不到的列出来, 这一回不归档, 报出来("丢一条算红")
-            self.result["archive"] = {"ok": False, "why": "②没办完的在待办账上找不到", "pick": [x["vol"] for x in pick],
-                                      "todo_missing": miss}
+        if miss:
             rp = os.path.join(self.dir, "todo_missing.json")
             with open(rp, "w", encoding="utf-8") as f:
                 json.dump(miss, f, ensure_ascii=False, indent=1)
-            self.log(f"归档前核②: {len(miss)} 件没办完的在待办正本和完结本里都找不到, 这一回不归档, 现役卷原样接回; 清单 {rp}")
             for m in miss[:20]:
                 self.log(f"  卷 {m['vol']} ②第 {m['k']} 件({m['why']}): {m['line'][:80]}")
-            if not getattr(self.args, "dry_run", False):
-                self.on_archive_held(pick, miss, rp)
-            return
+            if getattr(self.args, "archive_hold_on_missing", False):
+                # 老规矩(0.2.24 及以前; 配置 archive_hold_on_missing=true 才走): 有一件找不到, 这一回整回不归档
+                self.result["archive"] = {"ok": False, "why": "②没办完的在待办账上找不到", "pick": [x["vol"] for x in pick],
+                                          "todo_missing": [{k: v for k, v in m.items() if k != "item"} for m in miss]}
+                self.log(f"归档前核②: {len(miss)} 件没办完的在待办本和完结本里都找不到, 这一回不归档(archive_hold_on_missing 开着), 现役卷原样接回; 清单 {rp}")
+                if not getattr(self.args, "dry_run", False):
+                    self.on_archive_held(pick, miss, rp)
+                return
+            # 0.2.25: 不再"一件找不到就整回不归"(几件短条目对不上账, 会把归档一回一回全卡住, 现役卷只增不减)。
+            # 找不到的那几件跟每回呼吸核出的漏记走同一条路: 接回落盘时原样记进漏记那一处(之后就算"在账上"), 接回纸条里点名请窗归位;
+            # 卷照样归档——归档卷眼前那份②里没办完的原行照搬, 这几件并不会从眼前消失。
+            self.archive_missing = miss
+            self.result["archive_todo_missing"] = [{k: v for k, v in m.items() if k != "item"} for m in miss]
+            gaps = getattr(self, "todo_gaps", None)
+            if gaps is None:
+                gaps = self.todo_gaps = []
+            have = {(g.get("vol"), g.get("k")) for g in gaps}
+            for m in miss:
+                if (m["vol"], m["k"]) not in have:
+                    gaps.append({"vol": m["vol"], "k": m["k"], "line_no": m.get("line_no", 0), "item": m.get("item") or [m["line"]],
+                                 "why": m["why"], "from": "archive"})
+            self.result["todo_gaps"] = [{k: (v if k != "item" else "\n".join(v)) for k, v in g.items()} for g in gaps]
+            self.log(f"归档前核②: {len(miss)} 件没办完的在待办本和完结本里都找不到; 卷照样归档, 这几件接回落盘时记进漏记那一处、接回纸条里点名请窗归位; 清单 {rp}")
         digests = {}
         for e in pick:
             try:
@@ -3593,7 +3637,8 @@ class Run:
         self.result["archive"] = dict(self.archive_plan, ok=True)
 
     def on_archive_held(self, pick, miss, report_path):
-        """归档前核②没过、这回没归档: 要不要报给谁. 缺省不报(清单在 run 目录里); 有人盯的环境子类改这里."""
+        """归档前核②没过、这回没归档: 要不要报给谁. 缺省不报(清单在 run 目录里); 有人盯的环境子类改这里.
+        0.2.25 起只有配置 archive_hold_on_missing=true(老规矩)时才会走到这里; 缺省是卷照样归、找不到的那几件记进漏记."""
 
     def gap_who(self):
         """漏记那一节标题里写"待谁归位"."""
@@ -3783,9 +3828,11 @@ class Run:
         acks = {(a.get("vol"), a.get("item_sha")) for a in load_jsonl(self.ack_path)}
         miss, n_open = [], 0
         for e in pick:
-            _, body = parse_volume(self.vols.text_of(e, self.staged))
+            vol_text = self.vols.text_of(e, self.staged)
+            _, body = parse_volume(vol_text)
             if not cols_ok(body):
                 continue
+            vol_lines = vol_text.split("\n")
             for k, it in enumerate(col_items(body, 1), 1):
                 text = "\n".join(it)
                 if not item_open(text):
@@ -3793,7 +3840,8 @@ class Run:
                 n_open += 1
                 ok, why = todo_found(text, book)
                 if not ok and (e["vol"], item_sha(it)) not in acks:
-                    miss.append({"vol": e["vol"], "k": k, "line": it[0], "why": why, "item_sha": item_sha(it)})
+                    miss.append({"vol": e["vol"], "k": k, "line": it[0], "why": why, "item_sha": item_sha(it), "item": list(it),
+                                 "line_no": vol_lines.index(it[0]) + 1 if it[0] in vol_lines else 0})
         self.log(f"归档前核②: 卷 {[e['vol'] for e in pick]} 里没办完的 {n_open} 件, 待办本里找不到的 {len(miss)} 件")
         return miss
 

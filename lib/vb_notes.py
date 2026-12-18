@@ -34,6 +34,8 @@ KINDS = {
     "audit_back_forced": "撞线/撞墙直接接回后核账兵才交回(0.2.19: 不问同意不放行, 改成「这回没对过待办, 现在列给对方、问有没有要补的」)",
     "audit_fail_forced": "撞线/撞墙直接接回后核账兵没跑成(0.2.19: 同上口径)",
     "gap": "接回后对账有漏记",
+    "health": "0.2.25 体检: 程序自己查出不对劲的(归档连着没归成/现役卷太多/思考块虚占/归档时有②对不上账), 放在【呼吸·完成】最前面",
+    "health_usage": "0.2.25 体检: 接回后头一次真请求的用量比估的多太多或超过目标上限(窗回了话才量得到, 另递一张)",
     "unverified": "接回了但没核到用量降",
 }
 ONE_LINE = ("forced_back", "reach1", "reach2", "reach_ask", "fail", "todo_remind", "todo_spawned", "books_busy", "gap", "unverified", "fallback")

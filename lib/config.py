@@ -73,6 +73,14 @@ DEFAULTS = {
     "her_call_tools": [],            # 0.2.11: 对方在电话里说的话来自哪些工具的结果(写法 "服务名/工具名", 如 "ringback-video/vc_converse"; 结果里 User replied:/She said: "…" 引号那段算对方的话); 空 = 不认
     "notify_cmd": None,              # 0.2.13: 每回呼吸三步(开始 / 回忆写好 / 接回成功或没成)各跑一次这条命令(列表, 其中 "{text}" 换成一句话: 哪个会话、哪一步、run 目录; 后台线程跑, 不拖呼吸, 出错只记日志); None = 不跑
     "notify_label": None,            # notify_cmd 那句话里怎么称呼这个会话; None = 会话号前 8 位
+    "archive_max": 2,                # 0.2.25: 一回呼吸最多归档几卷(以前写死 2); 归档被卡过、现役卷攒了一堆要追平时可以临时调大
+    "archive_hold_on_missing": False,  # 0.2.25: 要归档的卷里有没办完的②在待办上找不到时怎么办。False(缺省) = 卷照样归档, 那几件记进漏记、接回纸条点名请窗归位;
+                                     # True = 老规矩(0.2.24 及以前): 有一件找不到, 这一回整回不归档
+    "health_check": True,            # 0.2.25 体检: 每回接回程序自己比一比, 不对劲就在【呼吸·完成】前面写一段【呼吸·体检】点名; False = 不查
+    "health_archive_fail_runs": 2,   # 体检: 归档连续这么多回没归成就报; 0 = 这一样不查
+    "health_active_max": None,       # 体检: 现役卷(不算老式卷)多过这么多卷就报; None = archive_full_keep + 3; 0 = 这一样不查
+    "health_usage_over": 0.10,       # 体检: 接回后头一次真请求的用量比估的多出这个比例就报(超过 graft_cap 也报); 0 = 只看 graft_cap
+    "health_think_share": 0.10,      # 体检: 留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后多半不再送); 0 = 这一样不查
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 

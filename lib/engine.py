@@ -51,6 +51,7 @@ import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
+import vb_health  # noqa: E402
 from vb_session import HumanWatch, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -88,14 +89,16 @@ def mark_seen(sid, path, cwd, pane, now=None):
     try:
         with open(p, encoding="utf-8") as f:
             old = json.load(f)
-        if old.get("pane") == pane and old.get("path") == path and now - float(old.get("at") or 0) < SEEN_REFRESH_S:
+        if (old.get("pane") == pane and old.get("path") == path and (old.get("config") or "") == (os.environ.get("VOLUME_BREATH_CONFIG") or "")
+                and now - float(old.get("at") or 0) < SEEN_REFRESH_S):
             return
     except (OSError, ValueError):
         pass
     try:
         tmp = p + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"sid": sid, "path": path, "cwd": cwd or "", "pane": pane, "at": now}, f, ensure_ascii=False)
+            json.dump({"sid": sid, "path": path, "cwd": cwd or "", "pane": pane, "at": now,
+                       "config": os.environ.get("VOLUME_BREATH_CONFIG") or ""}, f, ensure_ascii=False)   # 0.2.25: 记下见到它时用的是哪份配置
         os.replace(tmp, p)
     except OSError:
         pass
@@ -763,6 +766,7 @@ class Engine(Run):
             self.log(f"卷册落盘: {self.vols.dir} (现役卷 {self.block_info['vols']}, 归档 {self.block_info['archived']})")
             self.todo_gap_write()
             self.closed2_write()
+            self.health_record()
         except Exception as ex:
             self.log(f"卷册落盘出错 {type(ex).__name__}: {ex}(会话已接上, 下回呼吸会因对不上而停, 暂存在 {self.dir}/staging)")
         info.update(size_before=size_before, size_after_append=size_after, append_bytes=n, pre_sha=pre_sha)
@@ -777,7 +781,8 @@ class Engine(Run):
         grown = max(0, (info["pre_tokens"] or 0) - (self.p.get("pre_total") or 0)) if info.get("pre_tokens") and self.p.get("pre_total") else 0
         oh = self.p.get("overhead_est", 0)
         verify = {"pre": info["pre_tokens"], "est_graft": int(self.p.get("est_graft", 0) + grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
-                  "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False}
+                  "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False,
+                  "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
         self.grafted_info = info
         self.result.update(graft=info, ok=True, verify=verify)
         self.save()
@@ -805,7 +810,9 @@ class Engine(Run):
             vnote = self.words_note()   # 0.2.22: 【呼吸·完成】最前面: 这回写回忆用的哪版摘要词(版本跟插件自带的不一样再加一句警告)
             if lead and vnote and not lead.endswith("\n"):
                 lead += "\n"
-            self.outbox.put(lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
+            hl = getattr(self, "health_lead", None)
+            health = hl() if hl is not None else ""      # 0.2.25: 程序自己查出不对劲的, 放在最前面点名
+            self.outbox.put(health + lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
             gn = self.gap_count()
             if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
                 self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0)
@@ -826,9 +833,75 @@ class Engine(Run):
                     if streak >= 3:
                         break
                 self.log(f"窗{'说完了' if seen else '没吭声'}, 等了 {time.time() - t1:.0f}s")
+                hu = getattr(self, "health_usage_check", None)
+                if hu is not None and seen:
+                    hu()
         except Exception as ex:
             self.log(f"递完成纸条出错 {type(ex).__name__}: {ex}(不拦呼吸)")
         vb_audit.clear_signals(self.sid)
+
+    # —— 0.2.25 体检 ——
+    def health_inputs(self):
+        bi = getattr(self, "block_info", None) or {}
+        legacy = {e["vol"] for e in getattr(self, "entries", []) if e.get("kind") == "legacy"}
+        p = getattr(self, "p", None) or {}
+        return {"archive": self.result.get("archive"), "active_normal": len([v for v in bi.get("vols") or [] if v not in legacy]),
+                "think_share": float(p.get("think_share") or 0), "think_est": int(p.get("think_est") or 0)}
+
+    def health_record(self):
+        """接回落盘时往卷册目录 health.jsonl 追加一行(下回数"连续几回没归成"用). 出错只记日志."""
+        try:
+            h = self.health_inputs()
+            ar = h["archive"]
+            self._health_history = vb_health.load(self.vols.dir)       # 追加之前读: 算"连续几回"时这一回另算
+            vb_health.append(self.vols.dir, {
+                "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "run_dir": self.dir, "vol": getattr(self, "new_vol", None),
+                "archive_failed": vb_health.archive_failed(ar), "archive_why": (ar or {}).get("why") if isinstance(ar, dict) else None,
+                "archived_now": (ar or {}).get("pick") if isinstance(ar, dict) and ar.get("ok") else [],
+                "active_normal": h["active_normal"], "block_est": (getattr(self, "block_info", None) or {}).get("est_tokens"),
+                "est_keep": (getattr(self, "p", None) or {}).get("est_keep"), "est_graft": (getattr(self, "p", None) or {}).get("est_graft"),
+                "think_est": h["think_est"], "todo_missing": len(getattr(self, "archive_missing", None) or [])})
+        except Exception as ex:
+            self.log(f"体检记一行出错 {type(ex).__name__}: {ex}(不拦呼吸)")
+
+    def health_lead(self):
+        """【呼吸·完成】最前面的【呼吸·体检】那一段(带换行结尾); 没有不对劲的/关了/出错 → 空串."""
+        try:
+            if not self.cfg.get("health_check", True):
+                return ""
+            hist = getattr(self, "_health_history", None)
+            if hist is None:
+                hist = vb_health.load(self.vols.dir)
+            items = vb_health.lead_items(self.cfg, history=hist, missing=getattr(self, "archive_missing", None) or (),
+                                         gap_where=self.gap_where(), **self.health_inputs())
+            if not items:
+                return ""
+            self.result["health"] = items
+            self.log("体检: " + " | ".join(items))
+            return vb_notes.render("health", None, n=len(items), items=vb_health.numbered(items)) + "\n"
+        except Exception as ex:
+            self.log(f"体检那一段没生成 {type(ex).__name__}: {ex}(不拦呼吸)")
+            return ""
+
+    def health_usage_check(self):
+        """窗回了【呼吸·完成】那一句以后: 拿头一次真请求的用量跟估的比, 多出太多或超过目标上限就另递一张【呼吸·体检】. 出错只记日志."""
+        try:
+            if not self.cfg.get("health_check", True):
+                return
+            v = self.result.get("verify") or {}
+            use = last_usage(self.path)
+            why = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), self.cfg.get("health_usage_over") or 0)
+            if not why:
+                return
+            self.log(f"体检: 接回后头一次请求的真用量 {use}, {why}")
+            self.result["health_usage"] = {"real": use, "why": why}
+            self.outbox.put(vb_notes.render("health_usage", None, real=use, why=why, run_dir=self.dir), tries=40, retry_s=3.0)
+            t0 = time.time()
+            while self.outbox.items and time.time() - t0 < 120:
+                self.outbox.flush()
+                time.sleep(1.0)
+        except Exception as ex:
+            self.log(f"体检(用量)出错 {type(ex).__name__}: {ex}(不拦呼吸)")
 
     def drain_audit(self):
         """0.2.11: 强制接回时核账兵可能还没收工: 接回后接着等它(最多 audit_timeout), 交回/没跑成的纸条照递给窗."""
@@ -1011,7 +1084,17 @@ def wallwatch(now=None, spawn=None, wall=None, log=print):
             continue
         write_state(sid, wallwatch_at=now)
         log(f"撞墙巡查: {sid[:8]} 窗格 {pane} 撞墙了、没在呼吸 → 起一回呼吸")
-        spawn(sid, path, r.get("cwd") or "", pane)
+        cfgp, old_cfg = r.get("config") or "", os.environ.get("VOLUME_BREATH_CONFIG")
+        if cfgp:
+            os.environ["VOLUME_BREATH_CONFIG"] = cfgp     # 0.2.25: 钩子见到这个会话时带的是哪份配置, 替它起呼吸还用那一份
+        try:
+            spawn(sid, path, r.get("cwd") or "", pane)
+        finally:
+            if cfgp:
+                if old_cfg is None:
+                    os.environ.pop("VOLUME_BREATH_CONFIG", None)
+                else:
+                    os.environ["VOLUME_BREATH_CONFIG"] = old_cfg
         n += 1
     return n
 
