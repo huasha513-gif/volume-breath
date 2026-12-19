@@ -21,6 +21,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vb_imgsize  # noqa: E402
+import vb_stub  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BIN)
@@ -133,6 +134,13 @@ DROP_PROBE = True                # 保留段里 /context 的输出(带终端颜�
 COUNT_THINKING = False           # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块. 重新读档以后 Claude Code 不再把旧的思考块送进请求(实测), 缺省不算; True = 老口径(0.2.26 及以前)
 IMAGE_COUNT = "fixed"            # 图怎么估: "fixed"=一张固定 IMAGE_FIXED_CHARS 字; "by_size"=按宽高(vb_imgsize, 一格 IMAGE_PATCH 像素见方一个 token)
 IMAGE_FIXED_CHARS = 4000
+STUB_TOOL_RESULTS = False        # 0.2.29: True = 接回时保留段里大的工具结果换成存根(头尾各 STUB_HEAD/TAIL_TOKENS + 一行原件在哪), 切点估量也按换后的量算; 对方的话/我的话/对方发的图不动
+STUB_THRESHOLD_TOKENS = 1500     # 一个工具结果正文估出来超过这么多 token 才换
+STUB_HEAD_TOKENS = 300
+STUB_TAIL_TOKENS = 300
+STUB_TOOL_IMAGES = True          # 同时把工具结果里的图换成一行说明(只在 STUB_TOOL_RESULTS 开着时有用)
+STUB_CUT_MODE = "shrink"         # 开了存根时切点怎么算: "shrink"(缺省) = 切点照"没存根"的估量选, 选定后再换存根 → 接回后总量真降; "more_raw" = 切点按换后的估量选, 同预算往前多留原话
+STUB_CUT_MODES = ("shrink", "more_raw")
 PROBE_CMD_RE = re.compile(r"<command-name>/context</command-name>")
 HER_RE = re.compile(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?\]")
 SGR_RE = re.compile(r"\x1b\[([0-9;:]*)m")
@@ -279,6 +287,7 @@ class Session:
         if d.get("type") in TRANSCRIPT_TYPES and d.get("uuid") and not d.get("isSidechain"):
             r = _lean(d, i)
             self._note_tools(d, r)
+            self._note_stub(d, r)
             r["off"], r["len"] = off, len(raw)
             self.recs[r["uuid"]] = r
             self.order.append(r["uuid"])
@@ -297,6 +306,18 @@ class Session:
             names = [self.tool_names.get(b.get("tool_use_id")) for b in c if isinstance(b, dict) and b.get("type") == "tool_result"]
             if any(names):
                 r["tools"] = names       # 跟这条记录里的 tool_result 块一一对上(没认出名字的是 None)
+
+    def _note_stub(self, d, r):
+        """0.2.29: 这条记录里哪些 tool_result 够大/带图(接回瘦身估量用, r["trs"]); 通话工具的结果不记(里头有对方在电话里说的话); 存根副本记下它指向的原件(r["stub_of"])."""
+        so = d.get("stubOf")
+        if isinstance(so, dict) and so.get("uuid"):
+            r["stub_of"] = so["uuid"]
+        if d.get("type") != "user":
+            return
+        skip = [n in HER_CALL_TOOLS for n in (r.get("tools") or [])] if HER_CALL_TOOLS else ()
+        tr = vb_stub.measure(d, skip, media_chars=lambda m: len(json.dumps(_strip_media(m), ensure_ascii=False)))
+        if tr:
+            r["trs"] = tr
 
     def read_more(self):
         new = []
@@ -351,15 +372,55 @@ class Session:
             d["_tools"] = r["tools"]
         return d
 
+    def orig(self, u):
+        """0.2.29: 这条记录的"原件": 存根副本指向的那条(还在会话文件里); 不是存根、或原件找不到就是它自己."""
+        r = self.recs[u]
+        return self.recs.get(r.get("stub_of")) or r
+
+    def line_of(self, u):
+        """这条记录在会话文件里是第几条(从 1 数); 存根副本按原件的行号算(卷里记的行号、备份里的行号都是原件的)."""
+        return self.orig(u)["idx"] + 1
+
     def raw_sha(self, uuids):
-        """这几条原话(按给的顺序)原样字节的 sha256."""
+        """这几条原话(按给的顺序)原样字节的 sha256. 0.2.29: 存根副本按它指向的原件那行字节算——存根只存在于接回的那份里, 核对用的指纹不变."""
         h = hashlib.sha256()
         with open(self.path, "rb") as f:
             for u in uuids:
-                r = self.recs[u]
+                r = self.orig(u)
                 f.seek(r["off"])
                 h.update(f.read(r["len"]))
         return h.hexdigest()
+
+    def check_stubs(self, uuids, backup=None):
+        """核存根: 名单里每条存根副本, 它指向的原件在文件里、那行字节的 sha256 跟 stubOf.sha256 一样(给了备份路径, 备份里同一位置的字节也一样). 返回问题清单(空 = 都对)."""
+        bad = []
+        if backup and not os.path.exists(backup):
+            bad.append(f"备份会话 {backup} 不在了, 存根里写的\"原件在备份第 N 条\"指不到")
+            backup = None
+        bf = open(backup, "rb") if backup else None
+        try:
+            with open(self.path, "rb") as f:
+                for u in uuids:
+                    r = self.recs[u]
+                    if not r.get("stub_of"):
+                        continue
+                    o = self.recs.get(r["stub_of"])
+                    if not o:
+                        bad.append(f"存根 {u[:8]} 指向的原件 {r['stub_of'][:8]} 不在文件里")
+                        continue
+                    want = (self.record(u).get("stubOf") or {}).get("sha256")
+                    f.seek(o["off"])
+                    raw = f.read(o["len"])
+                    if vb_stub.line_sha(raw) != want:
+                        bad.append(f"存根 {u[:8]} 的原件行 sha 跟 stubOf 记的不一样")
+                    if bf:
+                        bf.seek(o["off"])
+                        if bf.read(o["len"]) != raw:
+                            bad.append(f"存根 {u[:8]} 的原件在备份里同一位置的字节不一样")
+        finally:
+            if bf:
+                bf.close()
+        return bad
 
     def prefix_sha(self, end_off):
         h = hashlib.sha256()
@@ -531,8 +592,16 @@ def first_content_pos(sess, ch):
     return last + 1 if last >= 0 else 0
 
 
-def keep_estimates(recs, est):
-    """估"保留段接回后占多少": 开场包和 /context 输出不进保留名单(见 droppable), 这里也不算它们; 思考块缺省也不算(COUNT_THINKING)."""
+def stub_params(ratio):
+    """开关开着返回这回换存根的口径(vb_stub.Params), 关着返回 None."""
+    if not STUB_TOOL_RESULTS:
+        return None
+    return vb_stub.Params(ratio, STUB_THRESHOLD_TOKENS, STUB_HEAD_TOKENS, STUB_TAIL_TOKENS, STUB_TOOL_IMAGES)
+
+
+def keep_estimates(recs, est, stub=None):
+    """估"保留段接回后占多少": 开场包和 /context 输出不进保留名单(见 droppable), 这里也不算它们; 思考块缺省也不算(COUNT_THINKING).
+    0.2.29: stub(vb_stub.Params)给了, 带大工具结果/工具图的记录按换成存根以后的字数折(估量跟接回真贴的那份一个口径)."""
     out = []
     for r, e in zip(recs, est):
         if (r.get("drop") == "pack" and DROP_OPEN_PACK) or (r.get("drop") == "probe" and DROP_PROBE):
@@ -540,6 +609,8 @@ def keep_estimates(recs, est):
         elif not COUNT_THINKING and r.get("think"):
             # 0.2.27: 这条里思考块占的那一份不算(按字数比例扣): 重新读档后它们不再送进请求, 算进去会把"留下的原话"估高一成上下
             e = e * max(0.0, 1.0 - r["think"] / max(1, r.get("chars") or 0))
+        if stub is not None and r.get("trs") and not r.get("drop"):
+            e = e * max(0.0, 1.0 - vb_stub.saved_chars(r["trs"], stub) / max(1, r.get("chars") or 0))
         out.append(e)
     return out
 
@@ -586,7 +657,13 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
     ch = sess.chain()
     recs = [sess.recs[u] for u in ch]
     est, ratio = token_estimates(recs)
-    kest = keep_estimates(recs, est)
+    sp = stub_params(ratio)                       # 0.2.29: 开了存根, 估量按换后的量算(没开 = None, 跟以前一字不差)
+    kest = keep_estimates(recs, est, stub=sp)     # 换存根以后每条占多少(没开 = 不换存根的)
+    k0 = keep_estimates(recs, est) if sp is not None else kest   # 不换存根每条占多少
+    # 0.2.29 stub_cut_mode: shrink(缺省)= 切点照"没存根"的估量选(跟开关关时同一个切点), 选定以后留下的量再按换存根算, 总量真降;
+    # more_raw(0.2.29 的做法)= 切点按换后的估量选, 同样的预算往前多留原话.
+    shrink = sp is not None and STUB_CUT_MODE != "more_raw"
+    kcut = k0 if shrink else kest                 # 选切点用的估量
     total, model = sess.last_total(ch)
     min_pos = first_content_pos(sess, ch) + 1
     if floor_uuid:
@@ -595,7 +672,7 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
         min_pos = max(min_pos, ch.index(floor_uuid) + 1)
     suffix = [0.0] * (len(recs) + 1)
     for k in range(len(recs) - 1, -1, -1):
-        suffix[k] = suffix[k + 1] + kest[k]
+        suffix[k] = suffix[k + 1] + kcut[k]
     cands, prev_t = [], None
     for pos, r in enumerate(recs):
         t = her_time(r)
@@ -650,11 +727,18 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
         if why3:
             p["cut_why"] = why3
     else:
-        p = _plan_cut_old(sess, target if not head_uuid else keep_raw, head_uuid, ch, recs, kest, ratio, total, model, min_pos, est_all=int(sum(est)))
+        p = _plan_cut_old(sess, target if not head_uuid else keep_raw, head_uuid, ch, recs, kcut, ratio, total, model, min_pos, est_all=int(sum(est)))
         p.update(cut_kind=p.pop("cut_tag", kind) if not head_uuid else kind, gap_min=None)
         p.pop("cut_tag", None)
     p.update(extra)
     pos = p["head_pos"]
+    if sp is not None:
+        if shrink:
+            p["est_keep"] = int(sum(kest[pos:]))     # shrink: 切点是按没存根选的, 这里报的"留下的原话估"是换存根以后的(接回真贴的那份)
+        p["stub_cut_mode"] = "shrink" if shrink else "more_raw"
+        p["stub"] = sp.dump()
+        p["est_keep_nostub"] = int(sum(k0[pos:]))
+        p["stub_n_est"] = sum(1 for r in recs[pos:] if r.get("trs") and vb_stub.saved_chars(r["trs"], sp) > 0)
     p["est_graft"] = int(p["est_keep"] + rec_t + pack_t)      # 接回后总量估(留下的原话 + 回忆块 + 新贴的开场包)
     p["est_dropped"] = int(sum(est[pos:]) - sum(kest[pos:]))     # 保留段里不进名单的开场包/探针约占多少
     # 接回后核成败用: 这回写成卷的那一段(不算里头的开场包——接回后系统会重新贴一份, 一进一出)约占多少. 估出来的全长比真用量还大
@@ -2995,7 +3079,8 @@ class Run:
                  + (f"(对方上一句到这一句隔了 {p['gap_min']} 分钟)" if p.get("gap_min") is not None else "")
                  + f"; 日界找的范围 {p['day_band'][0]}~{p['day_band'][1]}, 换话题处 {p['band'][0]}~{p['band'][1]}; "
                  f"全链共有日界 {p['n_day']} 处、换话题处 {p['n_topic']} 处")
-        over = p["est_keep"] > p["allowed_keep"] and not p["cut_kind"] == "pinned"
+        # shrink 模式切点是按"没存根"的量选的, 判"超没超可留上限"也用没存根的量(est_keep 已是换存根以后的, 比它小)
+        over = (p.get("est_keep_nostub") if p.get("stub_cut_mode") == "shrink" else p["est_keep"]) > p["allowed_keep"] and not p["cut_kind"] == "pinned"
         self.log(f"接回后总量: 目标上限 {p['graft_cap']}({p['graft_cap_src']}); 回忆块约 {p['recall_est']}、新贴开场包约 {p['pack_est']}(含系统提示/工具说明等固定量 {p['overhead_est']}), "
                  f"所以留下的原话最多 {p['allowed_keep']}; 这回留 {p['est_keep']}, 接回后估 {p['est_graft']}"
                  + (f"; 选这一档: {p['cut_why']}" if p.get("cut_why") and p["cut_kind"] == "sentence" else "")
@@ -3006,6 +3091,10 @@ class Run:
             self.log(f"⚠ 接回后目标上限 {p['graft_cap']} 离触发线 {tt} 太近(≥ {GRAFT_NEAR_TRIGGER:.0%}): 接回后用量可能仍在触发线附近, 会很快再呼吸一回; 建议把 graft_cap 配到触发线的 {GRAFT_NEAR_TRIGGER:.0%} 以下")
         if p["cut_kind"].startswith("fallback"):
             self.log("范围里没找到日界或换话题处, 退回原来的办法下刀" + (f": {p['cut_why']}" if p.get("cut_why") else ""))
+        if p.get("stub"):
+            sp = p["stub"]
+            self.log(f"接回瘦身开着(切点模式 {p.get('stub_cut_mode')}: " + ("切点照没存根的估量选, 选定后再换存根, 总量真降" if p.get("stub_cut_mode") == "shrink" else "切点按换后的估量选, 同预算多留原话") + f"): 保留段里估超过 {sp['threshold']} token 的工具结果换成头 {sp['head']}+尾 {sp['tail']} token 的存根"
+                     f"{'、工具截图换一行说明' if sp['images'] else ''}; 留下的原话估 {p['est_keep']}(不换存根是 {p.get('est_keep_nostub')}), 约 {p.get('stub_n_est')} 条记录要换")
         if p.get("est_dropped"):
             self.log(f"保留段里有会话开场包/用量探针约 {p['est_dropped']}(接回后系统会重新贴一份新的), 不进保留名单, 上面的保留量没算它")
         self.result.update(plan=p, model=model)
@@ -3459,7 +3548,7 @@ class Run:
              "session": self.sid, "session_file": self.path,
              "start_iso": fr.get("ts") or "", "end_iso": er.get("ts") or "",
              "start_local": nz_local(fr.get("ts")), "end_local": nz_local(er.get("ts")),
-             "start": {"line": fr["idx"] + 1, "uuid": uu[0]}, "end": {"line": er["idx"] + 1, "uuid": uu[-1]},
+             "start": {"line": sess.line_of(uu[0]), "uuid": uu[0]}, "end": {"line": sess.line_of(uu[-1]), "uuid": uu[-1]},
              "raw_mode": "chain", "raw_count": len(uu), "raw_sha256": sess.raw_sha(uu),
              "raw_desc": f"链上 {len(uu)} 条记录按链序原样字节; 逐条行号和 uuid 见 vol_{vol:04d}.raw.json",
              "raw_list": f"vol_{vol:04d}.raw.json", "words_version": self.words_version,
@@ -3493,7 +3582,7 @@ class Run:
         self.record_tag_corrections(vol, self.staged[vol], uu)
         if pend or self.tag_detail:
             self.files["corrections.jsonl"] = dump_jsonl(self.corrections)
-        self.raw_lists[vol] = [[sess.recs[u]["idx"] + 1, u] for u in uu]
+        self.raw_lists[vol] = [[sess.line_of(u), u] for u in uu]
         self.new_vol = vol
         stage = os.path.join(self.dir, "staging")
         os.makedirs(stage, exist_ok=True)
@@ -4223,6 +4312,9 @@ class Run:
         n_drop = len(ch) - pos - len(preserved)
         if n_drop:
             self.log(f"保留段里 {n_drop} 条会话开场包/用量探针不进保留名单")
+        stub_blob, stub_info = b"", None
+        if self.p.get("stub"):          # 0.2.29: 接回瘦身(开关开着才有 p["stub"]): 大工具结果/工具图换成存根副本, 名单里换成副本的 uuid
+            preserved, stub_blob, stub_info = self.build_stubs(preserved)
         # 后台续档时 CC 可能在切点后补一条只存在于分叉里的记录(如孤儿后台任务通知), 它不在活会话里, 不能进名单
         fk = [u for u in self.fork["fkept"] if u in self.sess.recs]
         extra = [u for u in self.fork["fkept"] if u not in self.sess.recs]
@@ -4250,11 +4342,50 @@ class Run:
             self.log(f"链外旧对话 {len(old_dlg)} 条(旧卷摘要/回退分支, 本来就不在上下文里): {[r['uuid'][:8] for r in old_dlg[:5]]}")
         pre_tokens, _ = self.sess.last_total(ch)
         blob, b_uuid, s_uuid = self.graft_lines(preserved, pos - 1, ch[-1], pre_tokens)
+        blob = stub_blob + blob          # 存根副本排在分界线和回忆块前面, 文件最后两行仍是分界线 + 回忆块
         info = {"new_records": len(new), "chain": len(ch), "preserved": len(preserved), "summarized": pos - 1,
                 "fork_only_dropped": len(extra),
                 "offchain_other": len(off), "pre_tokens": pre_tokens, "boundary": b_uuid, "summary_uuid": s_uuid,
                 "bytes": len(blob), "leaf": ch[-1]}
+        if stub_info:
+            info["stub"] = stub_info
         return blob, info, preserved
+
+    def build_stubs(self, preserved):
+        """0.2.29: 保留名单里带大 tool_result / 工具图的记录各做一份存根副本(vb_stub.stub_record), 返回 (换好的名单, 副本那几行的字节, 统计).
+        只碰 user 记录里的 tool_result 块; 通话工具的结果不碰; 别的记录(对方的话、我的话、对方发的图)原样留在名单里, 一个字节不动.
+        副本的 parentUuid 接名单里它前面那条(读档时 CC/插件都按名单重接, 这里只是让每行自己说得通); 副本排在分界线前面追加."""
+        p = vb_stub.Params.load(self.p["stub"])
+        backup = self.result.get("backup") or self.path
+        out, rows, saved_chars, n_txt, n_media = [], [], 0, 0, 0
+        prev = None
+        with open(self.path, "rb") as f:
+            for u in preserved:
+                r = self.sess.recs[u]
+                new = None
+                if r.get("trs") and r["type"] == "user" and not r.get("stub_of"):
+                    d = self.sess.record(u)
+                    skip = [n in HER_CALL_TOOLS for n in (r.get("tools") or [])] if HER_CALL_TOOLS else ()
+                    f.seek(r["off"])
+                    new, st = vb_stub.stub_record(d, p, backup, r["idx"] + 1, vb_stub.line_sha(f.read(r["len"])), skip,
+                                                media_chars=lambda m: len(json.dumps(_strip_media(m), ensure_ascii=False)))
+                if new is None:
+                    out.append(u)
+                    prev = u
+                    continue
+                new["parentUuid"] = prev if prev else d.get("parentUuid")
+                rows.append(json.dumps(new, ensure_ascii=False, separators=(",", ":")) + "\n")
+                out.append(new["uuid"])
+                prev = new["uuid"]
+                saved_chars += st["chars_before"] - st["chars_after"]
+                n_txt += st["text_blocks"]
+                n_media += st["media"]
+        blob = "".join(rows).encode("utf-8")
+        info = {"records": len(rows), "text_blocks": n_txt, "media": n_media, "chars_saved": saved_chars, "bytes": len(blob),
+                "params": self.p["stub"], "backup": backup}
+        self.log(f"接回瘦身: {len(rows)} 条记录换了存根副本(文字块 {n_txt} 个、图 {n_media} 张), 少约 {saved_chars} 字(估约 {int(saved_chars * p.ratio)} token); "
+                 f"副本 {len(blob)} 字节排在分界线前面, 原件在 {backup}")
+        return out, blob, (info if rows else None)
 
     def check_prefix(self, size_now):
         """追加前: 会话文件开头(备份那么长)跟备份 sha 一字节不差; 顺手算出整份 sha, 万一要恢复拿来对."""
@@ -4315,6 +4446,8 @@ class Run:
         if ch != want:
             bad.append(f"从名单最后一条往回走, 链不是 分界线+回忆块+名单(走到 {len(ch)} 条, 应 {len(want)} 条; "
                        f"首 {ch[:1] == want[:1]} 尾 {ch[-1:] == want[-1:]})")
+        if info.get("stub"):       # 0.2.29: 每条存根副本指向的原件都在、行字节 sha 对得上(备份里同一位置的字节也一样)
+            bad += s2.check_stubs(preserved, (info["stub"] or {}).get("backup"))
         return bad
 
     def undo_append(self, size_before, size_after, pre_sha):

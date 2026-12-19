@@ -82,6 +82,12 @@ DEFAULTS = {
     "health_usage_over": 0.10,       # 体检: 接回后头一次真请求的用量比估的多出这个比例就报(超过 graft_cap 也报); 0 = 只看 graft_cap
     "health_think_share": 0.10,      # 体检: 只在 count_thinking=true 时有用——留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后不再送); 0 = 这一样不查
     "count_thinking": False,         # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块; 重新读档后 Claude Code 不再送旧的思考块, 缺省不算(留下的真原话会比以前多一成上下, 总量更贴近 keep_raw / graft_cap); True = 老口径
+    "stub_tool_results": False,      # 0.2.29 接回瘦身: True = 接回时保留段里估超过 stub_threshold_tokens 的工具结果换成存根(头 stub_head_tokens + 尾 stub_tail_tokens token + 一行"原件在备份第 N 条"), 切点估量也按换后的量算; 对方的话、我的话、对方发的图、通话工具的结果一字不动; False(缺省) = 跟以前一样
+    "stub_threshold_tokens": 1500,   # 一个工具结果正文估出来超过这么多 token 才换(下限 500)
+    "stub_head_tokens": 300,
+    "stub_tail_tokens": 300,
+    "stub_cut_mode": "shrink",       # 0.2.29: 开了 stub_tool_results 时切点怎么算. "shrink"(缺省) = 切点照没存根的估量选(跟关着时同一个切点), 选定后再换存根, 接回后总量真降; "more_raw" = 切点按换后的估量选, 同样的预算往前多留原话(总量几乎不降)
+    "stub_tool_images": True,        # stub_tool_results 开着时, 工具结果里的图也换成一行说明(对方自己发的图不动)
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 
