@@ -2594,6 +2594,63 @@ def id_heads(book, stop_at_appendix=False):
     return out
 
 
+def id_heads_all(book, stop_at_appendix=False):
+    """同 id_heads, 但同一编号出现过几回条头就全留: {编号: [(行号, 行), ...]}(撞号时老卷的旧条在前、新条在后, 只取头一回会把新条漏掉)."""
+    out = {}
+    for n, l in enumerate(book.split("\n"), 1):
+        if stop_at_appendix and APPENDIX_RE.match(l):
+            break
+        m = ID_HEAD_RE.match(l)
+        if m:
+            out.setdefault(m.group(1), []).append((n, l))
+    return out
+
+
+HEAD_DATE_RE = re.compile(r"(?<![\d\-])(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?![\d])")
+
+
+def head_dates(line, ref):
+    """完结本条头那一行里写的日期(YYYY-MM-DD 或 MM-DD)都收成 date. 只写月日的按 ref(一个 date, 这件②首次出现的卷的起点)补年:
+    取离 ref 最近的那一年(差出半年以上就往前/往后挪一年). 认不出日期返回空表."""
+    out = []
+    for m in HEAD_DATE_RE.finditer(line):
+        try:
+            if m.group(1):
+                out.append(datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+                continue
+            d = datetime.date(ref.year, int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            continue
+        if (d - ref).days > 183:
+            d = d.replace(year=d.year - 1) if not (d.month == 2 and d.day == 29) else d
+        elif (ref - d).days > 183:
+            d = d.replace(year=d.year + 1) if not (d.month == 2 and d.day == 29) else d
+        out.append(d)
+    return out
+
+
+def parse_since(since):
+    """卷起点("YYYY-MM-DD" 或 "YYYY-MM-DD HH:MM"、date)→ date; 认不出(含"?")返回 None."""
+    if isinstance(since, datetime.datetime):
+        return since.date()
+    if isinstance(since, datetime.date):
+        return since
+    try:
+        return datetime.date.fromisoformat(str(since)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def done_head_dated_ok(line, since):
+    """完结本这条头的日期(取这一行里最晚的一个)不早于 since(这件②首次出现的卷的起点, 按日比)才算它说的就是这件.
+    没写日期/认不出 → False(对不上就不算已办, 宁可多留不错挡)."""
+    ref = parse_since(since)
+    if ref is None:
+        return False
+    ds = head_dates(line, ref)
+    return bool(ds) and max(ds) >= ref
+
+
 def done_chunks(done_book):
     """完结本拆成一条一条(行首"- "起一条, 下面缩进/↳ 行跟着), 供没编号的件按片段对."""
     chunks, cur = [], []
@@ -2609,10 +2666,12 @@ def done_chunks(done_book):
     return ["\n".join(c) for c in chunks]
 
 
-def closed2_basis(item_lines, vol, dispos, main_book, done_book, main_heads=None, done_heads=None, chunks=None):
+def closed2_basis(item_lines, vol, dispos, main_book, done_book, main_heads=None, done_heads=None, chunks=None, since=None, done_heads_all=None):
     """②栏一件有没有凭据说明已经办完/作废. 返回依据一句话; 没有就 None(宁留勿丢).
     先看正本处置行(卷号+头一行逐字对上、处置写的是办完/作废/关); 再看完结本: 这件里每个编号都在完结本里是条头、
-    在正本(附录以前)里不是条头才算; 没编号的看完结本同一条里的片段够不够多."""
+    在正本(附录以前)里不是条头、而且完结本那条头上写的日期不早于 since(这件②首次出现的卷的起点)才算
+    (编号是会重用的: 老卷里的 B60 办完进了完结本, 后来又有一件新的 B60 开着, 光对编号会把新的错挡掉; 条头没写日期/认不出也不算);
+    没编号的看完结本同一条里的片段够不够多."""
     first = item_lines[0].strip()
     for g in dispos:
         if g["vol"] == vol and g["first"] == first:
@@ -2620,13 +2679,22 @@ def closed2_basis(item_lines, vol, dispos, main_book, done_book, main_heads=None
     text = "\n".join(item_lines)
     ids, grams = todo_keys(text)
     ids = list(dict.fromkeys(ids))
+    done_heads_arg = done_heads
     done_heads = done_heads if done_heads is not None else id_heads(done_book)
     main_heads = main_heads if main_heads is not None else id_heads(main_book, stop_at_appendix=True)
     if ids:
-        if all(i in done_heads and i not in main_heads for i in ids):
-            n, l = done_heads[ids[0]]
-            return f"完结本第 {n} 行：{l.strip()[:60]}（编号 {'、'.join(ids)} 在完结本是条头、正本里没有）"
-        return None
+        if done_heads_all is None:
+            done_heads_all = id_heads_all(done_book) if done_heads_arg is None else {k: [v] for k, v in done_heads.items()}
+        if any(i in main_heads for i in ids):
+            return None
+        pick = []   # 每个编号取完结本里日期对得上的那条头(同一编号有几条头就逐条试, 撞号时新条往往在后面)
+        for i in ids:
+            hit = next(((n, l) for n, l in done_heads_all.get(i, []) if done_head_dated_ok(l, since)), None)
+            if hit is None:
+                return None
+            pick.append(hit)
+        n, l = pick[0]
+        return f"完结本第 {n} 行：{l.strip()[:60]}（编号 {'、'.join(ids)} 在完结本是条头、条头日期不早于这件首次出现的卷的起点 {parse_since(since)}、正本里没有）"
     if grams:
         need = max(CLOSED2_GRAM_MIN, (len(grams) + 1) // 2)
         for c in (chunks if chunks is not None else done_chunks(done_book)):
@@ -3784,7 +3852,36 @@ class Run:
         if gp:   # 处置行写在中间文件里(他亲手归的时候加的)
             side = open(gp, encoding="utf-8").read() if os.path.isfile(gp) else ""
         return {"main": main, "done": done, "dispos": merge_dispositions(side, main), "main_heads": id_heads(main, stop_at_appendix=True),
-                "done_heads": id_heads(done), "chunks": done_chunks(done)}
+                "done_heads": id_heads(done), "done_heads_all": id_heads_all(done), "chunks": done_chunks(done)}
+
+    def closed2_first_starts(self, ctx):
+        """各卷②栏里每一件(按头一行原样)最早出现在哪一卷、那一卷的起点日期: {头一行: "YYYY-MM-DD"}. 懒算, 一回呼吸只读一遍各卷(读不了的卷跳过)."""
+        fs = ctx.get("first_starts")
+        if fs is not None:
+            return fs
+        fs = {}
+        for x in sorted((x for x in self.vols.entries if x.get("status") in ("active", "archived")), key=lambda x: (x.get("start_iso") or "", x["vol"])):
+            d = parse_since(x.get("start_local"))
+            if d is None:
+                continue
+            try:
+                _, body = parse_volume(self.vols.text_of(x, self.staged))
+                if not cols_ok(body):
+                    continue
+                for it in col_items(body, 1):
+                    fs.setdefault(it[0].strip(), d.isoformat())
+            except Exception as ex:   # 一卷读不了不拦, 那一卷当没见过(②首次出现的起点只会更晚 = 更严)
+                self.log(f"②首次出现的卷: 读卷 {x.get('vol')} 出错 {type(ex).__name__}: {ex}(这一卷跳过)")
+        ctx["first_starts"] = fs
+        return fs
+
+    def closed2_since(self, e, it, ctx):
+        """这件②首次出现的卷的起点日期("YYYY-MM-DD"). 头一行逐字相同的最早一卷为准(件被改写过就认不出更早的, 取当前这一卷的起点: 只会更严);
+        再不行 = 认不出 → None(完结本的编号凭据一律不算数)."""
+        own = parse_since(e.get("start_local"))
+        early = self.closed2_first_starts(ctx).get(it[0].strip())
+        cands = [d for d in (early, own.isoformat() if own else None) if d]
+        return min(cands) if cands else None
 
     def closed2_filter(self, e, keep, ctx):
         """归档卷眼前那份②里, 凭正本处置行/完结本对上"已办/作废/关"的拿掉(原卷、keep 文件一字不改, 只改回忆块里这一份);
@@ -3803,7 +3900,8 @@ class Run:
             for k, it in enumerate(items, 1):
                 if it[0].strip() == "本卷无" or it[0].startswith(ARCH_NOTE):
                     continue
-                why = closed2_basis(it, e["vol"], ctx["dispos"], ctx["main"], ctx["done"], ctx["main_heads"], ctx["done_heads"], ctx["chunks"])
+                why = closed2_basis(it, e["vol"], ctx["dispos"], ctx["main"], ctx["done"], ctx["main_heads"], ctx["done_heads"], ctx["chunks"],
+                                    since=self.closed2_since(e, it, ctx) if todo_keys("\n".join(it))[0] else None, done_heads_all=ctx.get("done_heads_all"))
                 if why:
                     drop.add(k)
                     ln = vol_lines.index(it[0]) + 1 if it[0] in vol_lines else 0
