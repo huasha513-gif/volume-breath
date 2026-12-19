@@ -80,6 +80,10 @@ claude plugin install volume-breath@volume-breath-local
 | `core_consts` | {} | 0.2.13 进阶：内核里几个顶层常数（栏目名等）整条换成你给的写法；只有旧卷按另一套栏目名写的才需要 |
 | `todo_net_min` | 5 | 兜底网"看动静"的安静分钟数（见下面"呼吸前派兵查漏"）；**0 = 关掉兜底网**（只等窗自己报整理好了，不提醒、不替窗起兵）；没配 = 5 |
 | `archive_max` | 2 | 0.2.25：一回呼吸最多归档几卷；归档被卡过、现役卷攒了一堆要追平时可以临时调大 |
+| `archive_toc_keep` | 0 | 0.2.30（未发版）：回忆块里只有最近这么多个归档卷摆「一行一件事的目录」，更老的卷目录行换成一行「卷 X–Y 的目录在 <卷册>/archive/，要翻去读原卷」（②没办完的照留，卷头和整卷原文路径照留）；只数归档卷、现役卷不占名额；**0 = 每个归档卷都摆，跟以前字节一样**；改回 0 即退回 |
+| `archive_toc_old_lines` | 0 | 0.2.30（未发版）：**需要 `archive_toc_keep`>0**。设 K 时，更老的归档卷不整卷拿掉目录，而是每卷最多留 K 行（带★的先留，不够再按段号均匀取），末尾写「这一卷目录共 n 行，其余在 archive/vol_NNNN.idx.md」；行数 ≤ K 的卷原样。0 = 老行为（整卷拿掉）。只在拼回忆块时挑，文件不动 |
+| `archive_path_short` | false | 0.2.30（未发版）：true = 回忆块里归档卷卷头「整卷原文：<绝对路径>」只有第一个写全，第二个起写「同上目录/archive/vol_NNNN.md」 |
+| `landmark_budget` / `landmark_mode` | null / "fill" | 0.2.30（未发版）：情感地标总字数预算（null = 用 `landmark_chars`，现值 2500）；`fill` = 满了就不再加新地标（现状），`recent` = 预算内优先留最新的，老的挤出去时原样追加进 `<卷册>/archive/landmarks_overflow.md`，一行不丢 |
 | `archive_hold_on_missing` | false | 0.2.25：要归档的卷里有没办完的②在待办上找不到时——`false`：卷照样归档，那几件记进漏记、接回纸条点名请窗归位；`true`：老规矩，这一回整回不归档 |
 | `health_check` | true | 0.2.25 体检：每回接回程序自己比一比，不对劲就在【呼吸·完成】前面写一段【呼吸·体检】点名（见下面"体检"）；`false` = 不查 |
 | `count_thinking` | false | 0.2.27：估"留下的原话接回后占多少"时算不算思考块。重新读档后 Claude Code 不再把旧的思考块送进请求，缺省不算（同样的 `keep_raw` / `graft_cap` 下留下的真原话比以前多一成上下）；`true` = 老口径 |

@@ -30,6 +30,8 @@ DEFAULTS = {
     "archive_full_keep": 2,
     "old_items_chars": 40000,
     "landmark_chars": 2500,
+    "landmark_budget": None,         # 0.2.30: 情感地标总字数预算; None(缺省) = 用 landmark_chars(现值 2500); 设了数 > 0 就用它
+    "landmark_mode": "fill",         # 0.2.30: "fill"(缺省, 老样子: 满了就不再加新地标) / "recent"(预算内优先留最新的; 老的挤出去时原样存进 <卷册>/archive/landmarks_overflow.md, 一行不丢)
     "no_landmarks": False,
     "reseed_landmarks": False,
     "day_gap_h": 4.0,
@@ -82,6 +84,9 @@ DEFAULTS = {
     "health_usage_over": 0.10,       # 体检: 接回后头一次真请求的用量比估的多出这个比例就报(超过 graft_cap 也报); 0 = 只看 graft_cap
     "health_think_share": 0.10,      # 体检: 只在 count_thinking=true 时有用——留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后不再送); 0 = 这一样不查
     "count_thinking": False,         # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块; 重新读档后 Claude Code 不再送旧的思考块, 缺省不算(留下的真原话会比以前多一成上下, 总量更贴近 keep_raw / graft_cap); True = 老口径
+    "archive_toc_keep": 0,           # 0.2.30: 回忆块里只有最近这么多个归档卷摆"一行一事的目录", 更老的卷目录行换成一行"卷 X–Y 的目录在 <archive 路径>, 要翻去读原卷"(②没办完的照留); 0(缺省) = 每个归档卷都摆, 跟以前字节一样; 改回 0 即退回
+    "archive_toc_old_lines": 0,      # 0.2.30 甲案: 需要 archive_toc_keep>0 才有效. >0 时, 最近 archive_toc_keep 个归档卷目录照旧全摆, 更老的卷每卷最多留这么多行目录(带★的先留, 不够再按段号均匀取; 末尾一行写"这一卷目录共 n 行, 其余在 archive/vol_NNNN.idx.md"); 目录行数 <= 这个数的卷原样; 0(缺省) = 更老的卷整卷拿掉目录(archive_toc_keep 原行为)
+    "archive_path_short": False,     # 0.2.30 丙案: True = 回忆块里归档卷卷头"整卷原文: <绝对路径>"只有第一个写全, 第二个起写"同上目录/archive/vol_NNNN.md"; False(缺省) = 每卷写全
     "stub_tool_results": False,      # 0.2.29 接回瘦身: True = 接回时保留段里估超过 stub_threshold_tokens 的工具结果换成存根(头 stub_head_tokens + 尾 stub_tail_tokens token + 一行"原件在备份第 N 条"), 切点估量也按换后的量算; 对方的话、我的话、对方发的图、通话工具的结果一字不动; False(缺省) = 跟以前一样
     "stub_threshold_tokens": 1500,   # 一个工具结果正文估出来超过这么多 token 才换(下限 500)
     "stub_head_tokens": 300,

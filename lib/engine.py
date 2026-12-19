@@ -197,6 +197,15 @@ def apply_core_config(cfg):
     core.COUNT_THINKING = bool(cfg.get("count_thinking", False))
     core.CUT_TIERS = bool(cfg.get("cut_tiers", True))
     core.IMAGE_COUNT = cfg.get("image_count") or "fixed"
+    try:
+        core.ARCHIVE_TOC_KEEP = max(0, int(cfg.get("archive_toc_keep") or 0))     # 写错了(非数字)按缺省 0 = 不变
+    except (TypeError, ValueError):
+        core.ARCHIVE_TOC_KEEP = 0
+    try:
+        core.ARCHIVE_TOC_OLD_LINES = max(0, int(cfg.get("archive_toc_old_lines") or 0))
+    except (TypeError, ValueError):
+        core.ARCHIVE_TOC_OLD_LINES = 0
+    core.ARCHIVE_PATH_SHORT = bool(cfg.get("archive_path_short", False))
     core.STUB_TOOL_RESULTS = bool(cfg.get("stub_tool_results", False))
     core.STUB_THRESHOLD_TOKENS = max(500, int(cfg.get("stub_threshold_tokens") or 1500))
     core.STUB_HEAD_TOKENS = max(50, int(cfg.get("stub_head_tokens") or 300))

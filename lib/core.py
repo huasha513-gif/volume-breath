@@ -112,7 +112,12 @@ LANDMARK_RULE = ("情感地标分两类，大致各占一半：\n"
                  "不复写对方当时难受的原话，这一行不带引号；记它是为了提醒你别再惹对方。\n"
                  "不选日常干活、技术进度、单子流水和一次性的小事。")
 LM_TAGS = ("〔甜〕", "〔教训〕")
+LANDMARK_MODES = ("fill", "recent")
+LANDMARK_RECENT_ASK_SHARE = 0.2   # recent 模式: 地标满了也要让模型从这回归档的卷里挑新地标, 每回至少给它预算的这个比例的字数(挤掉同样多的最老地标)
 LANDMARK_MAX_LINES = 30          # 行数上限只防万一; 真正管住的是 LANDMARK_CHARS 字数预算
+ARCHIVE_TOC_OLD_LINES = 0         # 0.2.30 甲案: >0 且 ARCHIVE_TOC_KEEP>0 时, 更老的归档卷不是整卷拿掉目录, 而是每卷最多留这么多行(先★后均匀取); 0 = 老行为(拿掉整卷目录) (config archive_toc_old_lines)
+ARCHIVE_PATH_SHORT = False        # 0.2.30 丙案: True = 归档卷卷头"整卷原文"的绝对路径只有第一个写全, 第二个起写"同上目录/archive/vol_NNNN.md" (config archive_path_short)
+ARCHIVE_TOC_KEEP = 0              # 0.2.30: 回忆块里只有最近这么多个归档卷摆一行一事的目录, 更老的换一行指路; 0 = 都摆(config archive_toc_keep, engine.apply_core_config 设)
 ARCH_NOTE = "〔归档注〕"          # 程序在留在眼前的那份里加的说明行; 逐字核对时跳过它, 别的每一行都得是原卷里的原行
 CC_HEAD = ("This session is being continued from a previous conversation that ran out of context. "
            "The summary below covers the earlier portion of the conversation.")   # flush_enricher 认这句找回忆块, 不能删
@@ -1039,23 +1044,75 @@ class Volumes:
         self.entries, self.meta = entries, meta
 
 
-def render_digest(e, keep, idx, vol_dir, idx_only=False):
+def toc_pick_lines(idx, k):
+    """甲案: 一卷目录(idx 文本)最多留 k 行. 先留带 ★ 的行; ★ 多于 k 就在★行里按段号均匀取 k 行; ★ 不够 k 行再从没★的行里按段号均匀补;
+    行数 <= k 的卷原样不动. 返回 (留下的行(原文顺序), 总行数). 行只挑不改一个字."""
+    lines = [l for l in idx.strip().split("\n") if l.strip()]
+    n = len(lines)
+    if k <= 0 or n <= k:
+        return lines, n
+
+    def seg_key(i):
+        m = re.search(r"第\s*(\d+)\s*段", lines[i])
+        return (int(m.group(1)) if m else 10 ** 9, i)
+
+    def spread(ids, r):  # ids 按段号排好, 取 r 个均匀分布的(每一格取中间那个)
+        ids = sorted(ids, key=seg_key)
+        if r >= len(ids):
+            return list(ids)
+        return [ids[(2 * j + 1) * len(ids) // (2 * r)] for j in range(r)]
+
+    star = [i for i, l in enumerate(lines) if re.match(r"^\s*[-*•]?\s*★", l)]
+    star_set = set(star)
+    rest = [i for i in range(n) if i not in star_set]
+    chosen = spread(star, k) if len(star) >= k else star + spread(rest, k - len(star))
+    return [lines[i] for i in sorted(set(chosen))], n
+
+
+def render_digest(e, keep, idx, vol_dir, idx_only=False, toc=True, toc_lines=0, path_short=False):
     """归档卷在回忆块里的样子: 卷名 + 原文在哪 + 留在眼前的①②④⑤(更老的②只留没办完的) + 一行一事的目录.
-    idx_only: 比最新 K 卷更老的归档卷, 眼前只留"没办完的②"和目录; ①④⑤留在原卷里, 要用自己翻."""
+    idx_only: 比最新 K 卷更老的归档卷, 眼前只留"没办完的②"和目录; ①④⑤留在原卷里, 要用自己翻.
+    toc=False(0.2.30 archive_toc_keep): 这一卷眼前不摆目录行(②没办完的照留; 目录在 archive/ 里, 由 build_block 的 toc_note 一行统一指路).
+    toc_lines=k(>0, 0.2.30 甲案 archive_toc_old_lines): 目录最多摆 k 行(★ 先留, 再按段号均匀取), 末尾一行说共几行、其余在哪; 行数 <= k 原样.
+    path_short=True(0.2.30 丙案 archive_path_short): 卷头"整卷原文"那行的目录前缀写成"同上目录", 只留 archive/vol_NNNN.md."""
+    shown, total = (toc_pick_lines(idx, toc_lines) if (toc and toc_lines and toc_lines > 0) else (None, 0))
+    if shown is not None and len(shown) < total:
+        body = "\n".join(shown) + f"\n〔这一卷目录共 {total} 行，其余在 archive/vol_{e['vol']:04d}.idx.md〕"
+    else:
+        body = idx.strip()
+    tail = (f"\n〔这一卷的目录：一行一件事，行末是卷号段号和原卷路径〕\n{body}" if toc else "")
+    where = f"同上目录/{e['file']}" if path_short else f"{vol_dir}/{e['file']}"
     if idx_only:
         c2 = eye_col2(keep)
         return (f"══ 归档卷 {e['vol']}（{e['start_local']} 至 {e['end_local']}）══\n"
-                f"整卷原文：{vol_dir}/{e['file']}（一字没改；这一卷的①规矩、④对方的原话、⑤对方定的数都在原卷里，要用先翻）\n"
-                + (f"〔这一卷还摆在眼前的②：{'只留没办完的，' if e.get('tier') == 'slim' else ''}原行照搬〕\n{c2}\n" if c2 else "")
-                + f"〔这一卷的目录：一行一件事，行末是卷号段号和原卷路径〕\n{idx.strip()}")
+                f"整卷原文：{where}（一字没改；这一卷的①规矩、④对方的原话、⑤对方定的数都在原卷里，要用先翻）"
+                + (f"\n〔这一卷还摆在眼前的②：{'只留没办完的，' if e.get('tier') == 'slim' else ''}原行照搬〕\n{c2}" if c2 else "")
+                + tail)
     what = ("①④⑤原文照搬，②只留没办完的" if e.get("tier") == "slim" else "①②④⑤，原文照搬")
     return (f"══ 归档卷 {e['vol']}（{e['start_local']} 至 {e['end_local']}）══\n"
-            f"整卷原文：{vol_dir}/{e['file']}（一字没改）\n"
-            f"〔这一卷留在眼前的{what}〕\n{keep.strip()}\n"
-            f"〔这一卷的目录：一行一件事，行末是卷号段号和原卷路径〕\n{idx.strip()}")
+            f"整卷原文：{where}（一字没改）\n"
+            f"〔这一卷留在眼前的{what}〕\n{keep.strip()}"
+            + tail)
 
 
-def build_block(first_line, landmarks, digests, vol_texts, vol_dir, session_path, recent=None, n_idx_only=0):
+def toc_dropped(arch, n):
+    """archive_toc_keep = n(>0)时, 归档卷(按时间先后排)里哪几卷眼前不摆目录行(甲案开了 archive_toc_old_lines 时是'只留几行'): 除了最近 n 卷的所有更老的卷. n<=0(缺省) = 都摆, 返回 []. 只数归档卷, 现役卷不占名额."""
+    if not n or n <= 0 or len(arch) <= n:
+        return []
+    return [e["vol"] for e in arch[:len(arch) - n]]
+
+
+def toc_note(vols, vol_dir):
+    """被拿掉目录行的那几卷, 回忆块里统一换成的一行(指到 archive/ 里它们各自的 vol_NNNN.idx.md 和原卷)."""
+    if not vols:
+        return ""
+    lo, hi = min(vols), max(vols)
+    span = f"卷 {lo}" if lo == hi else f"卷 {lo}–{hi}"
+    return (f"〔{span} 的目录在 {vol_dir}/archive/（vol_NNNN.idx.md 是一行一件事的目录、vol_NNNN.md 是原卷），"
+            f"眼前不摆；要翻去读原卷。〕")
+
+
+def build_block(first_line, landmarks, digests, vol_texts, vol_dir, session_path, recent=None, n_idx_only=0, toc_dropped_vols=(), toc_old_lines=0, path_short=False):
     """接回去的整份回忆块. 第一行固定是置顶总册那句(含"办完的在另一本"); 情感地标挂在最前面;
     归档卷只留①②④⑤和目录; 现役卷文件原文一字不动排在后面."""
     parts = ([first_line, ""] if first_line else []) + [CC_HEAD, "", "Summary:"]
@@ -1067,9 +1124,17 @@ def build_block(first_line, landmarks, digests, vol_texts, vol_dir, session_path
     parts += [f"〔回忆分卷：现役 {len(vol_texts)} 卷原样在下面，按时间先后排，新卷接在最后"
               + (f"；归档 {len(digests)} 卷：最新的 {len(digests) - n_idx_only} 卷留①④⑤原文、②栏和一行一事的目录"
                  + (f"，更老的 {n_idx_only} 卷眼前只留没办完的②和目录（它们的①④⑤在原卷里，说到了先翻原卷）" if n_idx_only else "")
-                 + f"；整卷原文在 {vol_dir}/archive/，一字没改。"
+                 + ((f"；最近 {len(digests) - len(toc_dropped_vols)} 个归档卷的目录全摆，更老的 {len(toc_dropped_vols)} 卷每卷最多留 {toc_old_lines} 行目录"
+                     f"（带★的先留，其余按段号均匀取；目录行多于这个数的，末尾写了共几行，全目录在各卷 archive/vol_NNNN.idx.md）")
+                    if (toc_dropped_vols and toc_old_lines) else
+                    f"；只有最近 {len(digests) - len(toc_dropped_vols)} 个归档卷摆目录，更老的 {len(toc_dropped_vols)} 卷目录行不摆，见下面一行指路" if toc_dropped_vols else "")
+                 + f"；整卷原文在 {vol_dir}/archive/，一字没改"
+                 + ("（第二个归档卷起卷头只写“同上目录/archive/vol_NNNN.md”，目录就是上面这个）" if (path_short and len(digests) > 1) else "")
+                 + "。"
                  "目录里提到的事，要说细节、要下判断之前，先 Read 那一卷对应的段" if digests else "")
               + f"。卷册索引在 {vol_dir}/index.jsonl；还要更细的，按卷头的原话行号去翻原话。〕", ""]
+    if toc_dropped_vols and not toc_old_lines:
+        parts += [toc_note(list(toc_dropped_vols), vol_dir), ""]
     for d in digests:
         parts += [d.rstrip(), ""]
     for t in vol_texts:
@@ -3614,6 +3679,34 @@ class Run:
     def lm_lines(self):
         return [l for l in (self.landmarks_text or "").split("\n") if l.strip()]
 
+    def lm_budget(self):
+        """地标总字数预算: 配置 landmark_budget(>0)优先, 没配 = landmark_chars(缺省 2500)."""
+        try:
+            b = int(getattr(self.args, "landmark_budget", None) or 0)
+        except (TypeError, ValueError):
+            b = 0
+        return b if b > 0 else int(self.args.landmark_chars)
+
+    def lm_max_lines(self):
+        """地标行数上限: 缺省 30(没设 landmark_budget 时跟以前一样); 设了 landmark_budget 就随预算放宽到 预算/80 行(不然 5000 字的预算会被 30 行卡在三千出头)."""
+        try:
+            set_ = int(getattr(self.args, "landmark_budget", None) or 0) > 0
+        except (TypeError, ValueError):
+            set_ = False
+        return max(LANDMARK_MAX_LINES, self.lm_budget() // 80) if set_ else LANDMARK_MAX_LINES
+
+    def lm_add_room(self, have):
+        """归档时给模型挑新地标留多少字: 预算 - 已用. recent 模式满了也给预算的 LANDMARK_RECENT_ASK_SHARE(挤掉同样多的最老地标, 存进 archive/landmarks_overflow.md)."""
+        room = self.lm_budget() - sum(len(l) + 1 for l in have)
+        if self.lm_mode() == "recent" and room <= 80:
+            room = max(room, int(self.lm_budget() * LANDMARK_RECENT_ASK_SHARE))
+        return room
+
+    def lm_mode(self):
+        """fill(缺省, 老样子: 满了就不再加) / recent(预算内优先留最新的, 挤出去的老地标存进 archive/landmarks_overflow.md); 写错了按 fill."""
+        m = str(getattr(self.args, "landmark_mode", None) or "fill").strip().lower()
+        return m if m in LANDMARK_MODES else "fill"
+
     def plan_landmarks(self):
         """情感地标: 卷册里还没有地标, 或者挑法(LANDMARK_RULE)跟卷册上回记的不一样, 或者 --reseed-landmarks,
         就从全部卷(现役 + 归档)里重挑一回, 只用预算的 LANDMARK_SEED_SHARE; 旧地标存进 run 目录. 挑不成不拦呼吸, 下回再挑."""
@@ -3626,7 +3719,7 @@ class Run:
             return
         vols = self.vols.active(self.entries) + self.vols.archived(self.entries)
         vols.sort(key=lambda e: (e["start_iso"], e["vol"]))
-        room = int(self.args.landmark_chars * LANDMARK_SEED_SHARE)
+        room = int(self.lm_budget() * LANDMARK_SEED_SHARE)
         try:
             lines = self.pick_landmarks(vols, [], room, "lm_seed")
         except Blocked as ex:
@@ -3640,7 +3733,7 @@ class Run:
         self.reseeded = True
         self.add_landmarks(lines, seed=True)
         self.log(f"情感地标重挑({why}): 从 {len(vols)} 卷里挑, 挂上 {len(self.lm_lines())} 行 {len(self.landmarks_text)} 字"
-                 f"(预算 {self.args.landmark_chars}, 这回只用 {room}); {self.lm_count()}")
+                 f"(预算 {self.lm_budget()}, 这回只用 {room}); {self.lm_count()}")
 
     def lm_count(self, lines=None):
         ls = self.lm_lines() if lines is None else lines
@@ -3689,6 +3782,8 @@ class Run:
             return
         lines = self.lm_lines()
         have = {m.group(1) + "-" + m.group(2) for l in lines for m in [PTR_RE.search(l)] if m}
+        if self.lm_mode() == "recent":
+            return self.add_landmarks_recent(lines, have, cands, seed)
         total = sum(len(l) + 1 for l in lines)
         added, over = [], []
         for l in cands:
@@ -3696,7 +3791,7 @@ class Run:
             m = PTR_RE.search(l)
             if not m or m.group(1) + "-" + m.group(2) in have:
                 continue
-            if len(lines) >= LANDMARK_MAX_LINES or total + len(l) + 1 > self.args.landmark_chars:
+            if len(lines) >= self.lm_max_lines() or total + len(l) + 1 > self.lm_budget():
                 over.append(l)
                 continue
             lines.append(l)
@@ -3711,10 +3806,57 @@ class Run:
             self.landmarks_text = "\n".join(lines) + ("\n" if lines else "")
             self.files["landmarks.md"] = self.landmarks_text
         if added:
-            self.log(f"情感地标加了 {len(added)} 行, 现在 {len(lines)} 行 {total} 字(预算 {self.args.landmark_chars})")
+            self.log(f"情感地标加了 {len(added)} 行, 现在 {len(lines)} 行 {total} 字(预算 {self.lm_budget()})")
         if over:
             self.log(f"情感地标满了, 这 {len(over)} 行没加, 等对方挑: " + " | ".join(o[:50] for o in over))
             self.result.setdefault("landmark_overflow", []).extend(over)
+
+    def add_landmarks_recent(self, lines, have, cands, seed=False):
+        """landmark_mode=recent: 旧地标 + 新挑的合在一起按日子排, 从最新往老的留, 留到字数预算(和行数上限)用完为止;
+        留不下的(都是更老的)原样追加进 <卷册>/archive/landmarks_overflow.md, 一行不丢. 同一卷同一段的不重复."""
+        new = []
+        for l in cands:
+            l = l.replace("- ★", "- ", 1)
+            m = PTR_RE.search(l)
+            if not m or m.group(1) + "-" + m.group(2) in have:
+                continue
+            have.add(m.group(1) + "-" + m.group(2))
+            new.append(l)
+        def order(l):  # 按日子, 同一天按卷号段号(没写时刻的教训行也排在它那一段的位置)
+            d, m = re.search(r"20\d\d-\d\d-\d\d", l), PTR_RE.search(l)
+            return (d.group(0) if d else "", int(m.group(1)) if m else 0, int(m.group(2)) if m else 0, l)
+        merged = sorted(lines + new, key=order)
+        budget, kept, total, cut = self.lm_budget(), [], 0, len(merged)
+        for i in range(len(merged) - 1, -1, -1):          # 从最新往老的留; 第一条放不下起, 它和更老的全部挤出去
+            l = merged[i]
+            if len(kept) >= self.lm_max_lines() or total + len(l) + 1 > budget:
+                cut = i + 1
+                break
+            kept.append(l)
+            total += len(l) + 1
+            cut = i
+        kept.reverse()
+        pushed = merged[:cut]
+        if new or pushed or seed:
+            self.landmarks_text = "\n".join(kept) + ("\n" if kept else "")
+            self.files["landmarks.md"] = self.landmarks_text
+        if new:
+            self.log(f"情感地标(recent)新进 {len([l for l in new if l in kept])}/{len(new)} 行, 现在 {len(kept)} 行 {total} 字(预算 {budget})")
+        if pushed:
+            rel = "archive/landmarks_overflow.md"
+            old = self.files.get(rel)
+            if old is None:
+                try:
+                    with open(os.path.join(self.vols.dir, rel), encoding="utf-8") as f:
+                        old = f.read()
+                except OSError:
+                    old = ""
+            stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            self.files[rel] = (old + ("\n" if old and not old.endswith("\n") else "")
+                               + f"## {stamp} 地标挤出 {len(pushed)} 行(预算 {budget}, 模式 recent; run {os.path.basename(self.dir)})\n"
+                               + "\n".join(pushed) + "\n\n")
+            self.result.setdefault("landmark_pushed_out", []).extend(pushed)
+            self.log(f"情感地标(recent)预算满了, 挤出最老的 {len(pushed)} 行, 原样存进 {rel}: " + " | ".join(o[:30] for o in pushed))
 
     def plan_archive(self):
         """1A: 现役卷加起来超过门槛, 最老的几卷(最新那卷不动; 老式卷不归档; 同一夜的一起)整卷挪进 archive/, 一字不改.
@@ -3792,7 +3934,7 @@ class Run:
         slimmed = self.plan_slim()
         if not self.reseeded and not self.args.no_landmarks:  # 这回重挑过的已经从全部卷里挑了, 不再加
             have = self.lm_lines()
-            room = self.args.landmark_chars - sum(len(l) + 1 for l in have)
+            room = self.lm_add_room(have)
             if room > 80:
                 try:
                     self.add_landmarks(self.pick_landmarks(pick, have, room, "lm_add"))
@@ -4215,20 +4357,27 @@ class Run:
             full = [e["vol"] for e in arch if e["vol"] not in idx_only]
             self.log(f"归档卷降级不劈夜: 照最新 {k} 卷算, 线会落在同一夜的两卷中间, 往老的那头挪到不在同一夜的接缝; "
                      f"这回还带①④⑤的归档卷 {full}, 只留没办完的②和目录的 {idx_only}")
+        # 0.2.30 archive_toc_keep: 缺省 0 = 每个归档卷都摆目录(字节不变); N>0 = 只有最近 N 个归档卷摆, 更老的换一行指路(②没办完的照留)
+        no_toc = toc_dropped(arch, ARCHIVE_TOC_KEEP)
+        old_lines = ARCHIVE_TOC_OLD_LINES if (no_toc and ARCHIVE_TOC_OLD_LINES > 0) else 0   # 甲案: 只在 archive_toc_keep 也开着时有效
+        path_short = bool(ARCHIVE_PATH_SHORT)
         ctx = self.closed2_ctx()
         self.closed2_rows = []
         digests = [render_digest(e, apply_superseded(self.closed2_filter(e, self.vols.read(e["keep_file"], self.files), ctx), sup_of(e["vol"])),
-                                 self.vols.read(e["idx_file"], self.files), self.vols.dir, idx_only=e["vol"] in idx_only)
-                   for e in arch]
+                                 self.vols.read(e["idx_file"], self.files), self.vols.dir, idx_only=e["vol"] in idx_only,
+                                 toc=(e["vol"] not in no_toc) or bool(old_lines),
+                                 toc_lines=(old_lines if e["vol"] in no_toc else 0), path_short=path_short and i > 0)
+                   for i, e in enumerate(arch)]
         if self.closed2_rows:
             self.log(f"回忆块里归档卷②拿掉已办/作废的 {len(self.closed2_rows)} 件(原卷一字没改, 接回落盘后记进 closed2.jsonl)")
         r = self.recents[-1] if self.recents else None
         recent = (f"{RECENT_TAG}（我自己在写卷 {r['vol']} 时写的一句，截至 {r['upto']}；只说气氛，规矩和红线以人设和①栏为准）{r['text']}"
                   if r else None)
         self.block = build_block(self.first_line(), self.landmarks_text, digests, texts,
-                                 self.vols.dir, self.path, recent=recent, n_idx_only=len(idx_only))
+                                 self.vols.dir, self.path, recent=recent, n_idx_only=len(idx_only), toc_dropped_vols=no_toc,
+                                 toc_old_lines=old_lines, path_short=path_short)
         self.block_info = {"vols": [e["vol"] for e in act], "archived": [e["vol"] for e in arch], "chars": len(self.block),
-                           "idx_only": idx_only, "idx_line_moved": moved, "closed2": len(self.closed2_rows), "superseded": len(sups), "recent": bool(r),
+                           "idx_only": idx_only, **({"toc_dropped": no_toc} if no_toc else {}), **({"toc_old_lines": old_lines} if old_lines else {}), **({"path_short": True} if path_short else {}), "idx_line_moved": moved, "closed2": len(self.closed2_rows), "superseded": len(sups), "recent": bool(r),
                            "body_chars": sum(e["body_chars"] for e in act), "digest_chars": sum(len(d) for d in digests),
                            "landmark_chars": len(self.landmarks_text or ""), "est_tokens": est_tokens(self.block)}
         with open(os.path.join(self.dir, "block.txt"), "w", encoding="utf-8") as f:
