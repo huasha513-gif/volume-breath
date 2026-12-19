@@ -80,7 +80,8 @@ DEFAULTS = {
     "health_archive_fail_runs": 2,   # 体检: 归档连续这么多回没归成就报; 0 = 这一样不查
     "health_active_max": None,       # 体检: 现役卷(不算老式卷)多过这么多卷就报; None = archive_full_keep + 3; 0 = 这一样不查
     "health_usage_over": 0.10,       # 体检: 接回后头一次真请求的用量比估的多出这个比例就报(超过 graft_cap 也报); 0 = 只看 graft_cap
-    "health_think_share": 0.10,      # 体检: 留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后多半不再送); 0 = 这一样不查
+    "health_think_share": 0.10,      # 体检: 只在 count_thinking=true 时有用——留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后不再送); 0 = 这一样不查
+    "count_thinking": False,         # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块; 重新读档后 Claude Code 不再送旧的思考块, 缺省不算(留下的真原话会比以前多一成上下, 总量更贴近 keep_raw / graft_cap); True = 老口径
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 

@@ -130,6 +130,7 @@ OPEN_PACK_TYPES = ("instructions", "skill_listing", "deferred_tools_delta", "def
                    "mcp_instructions_delta", "environment", "model", "session_context", "prompt_snapshot")
 DROP_OPEN_PACK = True            # False = 保留段原样全留(老做法)
 DROP_PROBE = True                # 保留段里 /context 的输出(带终端颜色码, 一份上万 token)也不留
+COUNT_THINKING = False           # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块. 重新读档以后 Claude Code 不再把旧的思考块送进请求(实测), 缺省不算; True = 老口径(0.2.26 及以前)
 IMAGE_COUNT = "fixed"            # 图怎么估: "fixed"=一张固定 IMAGE_FIXED_CHARS 字; "by_size"=按宽高(vb_imgsize, 一格 IMAGE_PATCH 像素见方一个 token)
 IMAGE_FIXED_CHARS = 4000
 PROBE_CMD_RE = re.compile(r"<command-name>/context</command-name>")
@@ -224,7 +225,7 @@ def _lean(d, idx):
         tk = sum(len(json.dumps(_strip_media(b), ensure_ascii=False)) for b in m["content"]
                  if isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))
         if tk:
-            r["think"] = tk            # 0.2.25 体检用: 这条里思考块占多少字(只量, 估量和保留名单都不变)
+            r["think"] = tk            # 这条里思考块占多少字(0.2.27 起估保留量时扣掉这一份; 保留名单不变, 思考块照样留在会话文件里)
     if d.get("type") == "assistant" and m and not str(m.get("model") or "<").startswith("<"):
         us = m.get("usage") or {}
         total = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
@@ -531,9 +532,16 @@ def first_content_pos(sess, ch):
 
 
 def keep_estimates(recs, est):
-    """估"保留段接回后占多少": 开场包和 /context 输出不进保留名单(见 droppable), 这里也不算它们."""
-    return [0.0 if ((r.get("drop") == "pack" and DROP_OPEN_PACK) or (r.get("drop") == "probe" and DROP_PROBE)) else e
-            for r, e in zip(recs, est)]
+    """估"保留段接回后占多少": 开场包和 /context 输出不进保留名单(见 droppable), 这里也不算它们; 思考块缺省也不算(COUNT_THINKING)."""
+    out = []
+    for r, e in zip(recs, est):
+        if (r.get("drop") == "pack" and DROP_OPEN_PACK) or (r.get("drop") == "probe" and DROP_PROBE):
+            e = 0.0
+        elif not COUNT_THINKING and r.get("think"):
+            # 0.2.27: 这条里思考块占的那一份不算(按字数比例扣): 重新读档后它们不再送进请求, 算进去会把"留下的原话"估高一成上下
+            e = e * max(0.0, 1.0 - r["think"] / max(1, r.get("chars") or 0))
+        out.append(e)
+    return out
 
 
 def kept_uuids(sess, uuids):
@@ -2938,16 +2946,21 @@ class Run:
         self.save()
 
     def think_stats(self):
-        """0.2.25 体检用: 留下段里思考块占多少(估量把它们算进去了; 重新读档以后 Claude Code 多半不再送它们). 只量不改, 出错不拦."""
+        """留下段里思考块占多少(记进 p["think_share"] / p["think_est"], 体检和日志用). 0.2.27 起估保留量缺省已经不算它们
+        (p["think_counted"]=False), 这里量的是"扣掉了多少"; COUNT_THINKING 开着(老口径)时量的是"估量里虚占了多少". 出错不拦."""
         try:
             recs = [self.sess.recs[u] for u in self.plan_chain[self.p["head_pos"]:]]
             recs = [r for r in recs if not r.get("drop")]
             chars = sum(r.get("chars", 0) for r in recs)
             think = sum(r.get("think", 0) for r in recs)
             share = (think / chars) if chars else 0.0
-            self.p["think_share"], self.p["think_est"] = round(share, 4), int((self.p.get("est_keep") or 0) * share)
+            counted = bool(COUNT_THINKING)
+            keep = self.p.get("est_keep") or 0
+            est = int(keep * share) if counted else (int(keep * share / (1.0 - share)) if share < 1 else 0)
+            self.p["think_share"], self.p["think_est"], self.p["think_counted"] = round(share, 4), est, counted
             if think:
-                self.log(f"留下段里思考块约占 {share * 100:.1f}%(估约 {self.p['think_est']} token; 估量算了它们, 重新读档后多半不再送)")
+                self.log(f"留下段里思考块约占 {share * 100:.1f}%(约 {est} token); "
+                         + ("估量算了它们(count_thinking 开着), 重新读档后多半不再送" if counted else "估保留量时没算它们(重新读档后不再送)"))
         except Exception as ex:
             self.log(f"量留下段的思考块出错 {type(ex).__name__}: {ex}(不拦呼吸)")
 

@@ -194,6 +194,7 @@ def apply_core_config(cfg):
     core.ARCHIVE_THRESHOLD_TOKENS = int(cfg["archive_threshold"])
     core.DROP_OPEN_PACK = bool(cfg.get("drop_open_pack", True))
     core.DROP_PROBE = bool(cfg.get("drop_probe", True))
+    core.COUNT_THINKING = bool(cfg.get("count_thinking", False))
     core.CUT_TIERS = bool(cfg.get("cut_tiers", True))
     core.IMAGE_COUNT = cfg.get("image_count") or "fixed"
     core.set_dialect(core.Dialect(stamped=bool(cfg.get("human_lines_stamped", False))))
@@ -780,7 +781,8 @@ class Engine(Run):
         # 0.2.15: 接回时按实时用量重估: 切点那刻到接回之间窗里又长出来的(都在保留段里), 加进接回后估量; 校正用
         grown = max(0, (info["pre_tokens"] or 0) - (self.p.get("pre_total") or 0)) if info.get("pre_tokens") and self.p.get("pre_total") else 0
         oh = self.p.get("overhead_est", 0)
-        verify = {"pre": info["pre_tokens"], "est_graft": int(self.p.get("est_graft", 0) + grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
+        # 0.2.27: 核用量、校固定量用的"估的总量"按接回这一刻算: 回忆块用真要接回去的这一块(归档、瘦身之后的), 不用开工时照窗里旧块估的那个数
+        verify = {"pre": info["pre_tokens"], "est_graft": self.est_graft_now(grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
                   "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False,
                   "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
         self.grafted_info = info
@@ -840,13 +842,28 @@ class Engine(Run):
             self.log(f"递完成纸条出错 {type(ex).__name__}: {ex}(不拦呼吸)")
         vb_audit.clear_signals(self.sid)
 
+    def est_graft_now(self, grown=0):
+        """接回这一刻估的接回后总量 = 留下的原话(开工时估的 + 之后新长的) + 真要接回去的回忆块 + 新贴的开场包(含固定量).
+        开工时的 p["est_graft"] 用的是窗里旧回忆块 + 一卷余量; 这回归档/瘦身了几卷, 真块会小很多, 拿旧数去核会报虚高、还会把固定量校歪."""
+        p = self.p
+        try:
+            block = int((getattr(self, "block_info", None) or {}).get("est_tokens") or 0)
+            if block > 0 and p.get("recall_est") is not None:
+                now = int(p.get("est_keep", 0) + grown + block + p.get("pack_est", 0))
+                self.log(f"接回后总量按这一刻重估: 留原话 {p.get('est_keep')} + 新长 {grown} + 回忆块 {block}(开工时按 {p.get('recall_est')} 估) + 开场包 {p.get('pack_est')} = {now}(开工时估 {p.get('est_graft')})")
+                return now
+        except Exception as ex:
+            self.log(f"接回后总量重估出错 {type(ex).__name__}: {ex}(用开工时的估量)")
+        return int(p.get("est_graft", 0) + grown)
+
     # —— 0.2.25 体检 ——
     def health_inputs(self):
         bi = getattr(self, "block_info", None) or {}
         legacy = {e["vol"] for e in getattr(self, "entries", []) if e.get("kind") == "legacy"}
         p = getattr(self, "p", None) or {}
         return {"archive": self.result.get("archive"), "active_normal": len([v for v in bi.get("vols") or [] if v not in legacy]),
-                "think_share": float(p.get("think_share") or 0), "think_est": int(p.get("think_est") or 0)}
+                "think_share": float(p.get("think_share") or 0), "think_est": int(p.get("think_est") or 0),
+                "think_counted": bool(p.get("think_counted", True))}
 
     def health_record(self):
         """接回落盘时往卷册目录 health.jsonl 追加一行(下回数"连续几回没归成"用). 出错只记日志."""
@@ -859,7 +876,8 @@ class Engine(Run):
                 "archive_failed": vb_health.archive_failed(ar), "archive_why": (ar or {}).get("why") if isinstance(ar, dict) else None,
                 "archived_now": (ar or {}).get("pick") if isinstance(ar, dict) and ar.get("ok") else [],
                 "active_normal": h["active_normal"], "block_est": (getattr(self, "block_info", None) or {}).get("est_tokens"),
-                "est_keep": (getattr(self, "p", None) or {}).get("est_keep"), "est_graft": (getattr(self, "p", None) or {}).get("est_graft"),
+                "est_keep": (getattr(self, "p", None) or {}).get("est_keep"), "est_graft": (self.result.get("verify") or {}).get("est_graft") or (getattr(self, "p", None) or {}).get("est_graft"),
+                "think_counted": h["think_counted"],
                 "think_est": h["think_est"], "todo_missing": len(getattr(self, "archive_missing", None) or [])})
         except Exception as ex:
             self.log(f"体检记一行出错 {type(ex).__name__}: {ex}(不拦呼吸)")

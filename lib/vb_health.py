@@ -4,7 +4,8 @@
 查四样(阈值都在配置里, health_check=false 整个关掉):
   1. 归档连续 health_archive_fail_runs 回(缺省 2)没归成;
   2. 现役卷(不算老式卷)多于 health_active_max(缺省 = archive_full_keep + 3);
-  3. 留下的原话里思考块占到 health_think_share(缺省 0.10)以上: 估量把它们算进去了, 重新读档时 Claude Code 多半不再送它们;
+  3. (只在配置 count_thinking=true 老口径时)留下的原话里思考块占到 health_think_share(缺省 0.10)以上: 估量把它们算进去了, 重新读档时
+     Claude Code 不再送它们; 0.2.27 起估量缺省不算思考块, 这一样平常不会报;
   4. 接回后头一次真请求的用量比估的多出 health_usage_over(缺省 0.10)以上, 或超过 graft_cap(这一样要等窗回了话才量得到, 另递一张)。
 另: 归档时核出待办上找不到的②(卷照样归, 见 core.Run.plan_archive), 也在这里点名。
 每回接回落盘时往卷册目录的 health.jsonl 追加一行(连续几回没归成靠它数)。纯函数 + 一个只追加的文件, 出错由调用方兜着, 不拦呼吸。
@@ -64,7 +65,7 @@ def active_limit(cfg):
     return int(v)
 
 
-def lead_items(cfg, *, history=(), archive=None, active_normal=0, think_share=0.0, think_est=0, missing=(), gap_where=""):
+def lead_items(cfg, *, history=(), archive=None, active_normal=0, think_share=0.0, think_est=0, think_counted=True, missing=(), gap_where=""):
     """接回纸条最前面要点名的几条(一条一句, 没有不对劲的返回空表)."""
     out = []
     streak = fail_streak(list(history), archive_failed(archive))
@@ -76,7 +77,7 @@ def lead_items(cfg, *, history=(), archive=None, active_normal=0, think_share=0.
     if lim and active_normal > lim:
         out.append(f"现役卷有 {active_normal} 卷，多过平常的上限 {lim} 卷；多半是前几回该归档的没归成，卷越攒越多")
     ts = float(cfg.get("health_think_share") or 0)
-    if ts and think_share >= ts:
+    if ts and think_counted and think_share >= ts:      # 0.2.27: 估量缺省已不算思考块, 只有 count_thinking 开着(老口径)才有虚占可报
         out.append(f"留下的原话里思考块约占 {think_share * 100:.0f}%（约 {int(think_est)} token）；估量把它们算进去了，"
                    "可重新读档以后它们多半不会再送进来，实际留在眼前的原话比估的少这么多")
     if missing:

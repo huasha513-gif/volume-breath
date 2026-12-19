@@ -102,7 +102,8 @@ class Thinking(unittest.TestCase):
         run.think_stats()
         want = r["think"] / (100 + r["chars"])
         self.assertAlmostEqual(run.p["think_share"], round(want, 4))
-        self.assertEqual(run.p["think_est"], int(1000 * want))
+        self.assertEqual(run.p["think_est"], int(1000 * want / (1.0 - want)))     # 0.2.27: 估量缺省不算思考块, 这里量的是扣掉了多少
+        self.assertIs(run.p["think_counted"], False)
 
 
 class InEngine(unittest.TestCase):
