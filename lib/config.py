@@ -47,6 +47,8 @@ DEFAULTS = {
     "todo_book": None,               # 可选: 你的待办文件(md); 没有就静默跳过 P11 待办核对
     "todo_done": None,               # 可选: 已办完的条目文件
     "book_key": None,                # 可选: 自动建的两本放 <数据目录>/books/<book_key>/(None=照旧按项目目录算); 环境变量 VOLUME_BREATH_BOOK_KEY 优先; 同一目录开多个会话想各记各的账就给每个会话设不同的值
+    "todo_stamp": True,              # 0.2.34: 窗报"整理好了"时, 在待办本最上面(标题之后、第一条之前)盖一行"理账日期"(年月日 星期 时:分); 同一回呼吸只盖一次; False = 不盖
+    "lang": "zh",                    # 0.2.34: 理账日期那行的写法: "zh" = 中文星期, "en" = 英文
     "audit": True,                   # 呼吸前派兵查漏、没有待办本时自动建两本; False = 只写回忆, 什么兵都不起、什么本子都不建
     "audit_model": "sonnet",         # 核账兵的模型(默认订阅 Sonnet 5.5); 可换别的模型, 换了没测过
     "audit_model_id": "claude-sonnet-5-5",   # audit_model 是 "sonnet" 时, 把 sonnet 别名指到这个模型号(设成 None = 用你本机 sonnet 别名原本指的)
@@ -102,8 +104,17 @@ DEFAULTS = {
     "detour_report": True,           # 0.2.32: 岔路账: 程序每走一回不是正路的路记一行到 <卷册>/detours.jsonl, 接回时有就在【呼吸·完成】前面递一段【呼吸·岔路】; 一次都没有不递; False = 不递(照样记账)
     "always_note_path": "~/.claude/volume-breath/always/note.md",        # 0.2.32: 小本子(md 文件): 文件在就把它原文一字不碰摆在回忆块最前面(超 1500 字不摆、记岔路账); 文件不存在 = 静默不摆(不报错、不记账); None 或 "" = 关; 缺省指 ~/.claude/volume-breath/always/note.md
     "open_items_pointer": True,     # 0.2.32: True = 回忆块里归档卷②没办完的事, 在待办正本里对得硬的换成"→ 正本「原行开头…」"指针(程序生成; 原卷、待办本不动); False = 不换 〔0.2.32 起缺省 True〕
+    "todo_cleared_at": None,         # 0.2.34: 她清过待办的日子("2026-12-21"); 设了就把回忆块里"早于这个日子的归档卷、②里在待办正本对不上硬指针"的件, 每卷收成一行"另有 N 件老卷旧事，待办已清，不再摆"(原卷不动); None = 不收
     "weekly_rollup": True,          # 0.2.32: True = 老归档卷(整卷原文已不在眼前、满 3 天)按周收成周记, 回忆块里只剩一行指到周记; False = 不收 〔0.2.32 起缺省 True〕
     "weekly_words": None,            # 0.2.32: 写周记的说明书; None = 插件自带 words/weekly_words.md
+    "monthly_rollup": True,         # 0.2.34: True = 一个自然月过去满 14 天、那个月有卷的周周记都在 → 收成月记(月记里没有原卷以外的话, 引号逐字核); 回忆块里那几段周记只剩一行"在月记 X 里"; False = 不收 〔缺省 True, 没周记时自然不触发〕
+    "quarterly_rollup": True,       # 0.2.34: True = 一季里各月月记都在、季末过去满 30 天 → 收成季记; False = 不收
+    "yearly_rollup": True,          # 0.2.34: True = 一年里各季季记都在、年末过去满 30 天 → 收成年记; False = 不收
+    "monthly_words": None,           # 0.2.34: 写月记的说明书; None = 插件自带 words/monthly_words.md (季/年同: quarterly_words / yearly_words)
+    "quarterly_words": None,
+    "yearly_words": None,
+    "month_overrides": {"2026-11": 2},   # 0.2.34: 某个月/季/年写出来的字数上限乘几倍(缺省月记 2000/季记 2600/年记 3200 字); 缺省把十一月放宽一倍
+    "rollup_settle_days": None,      # 0.2.34: {"monthly": 14, "quarterly": 30, "yearly": 30} 的覆盖; None = 缺省
     "size_by_window": True,         # 0.2.32: True = block_cap_tokens / keep_raw / graft_cap / cut_band 缺省按窗口大小比例出(配置里自己写了的不动), 见 window_tokens 〔0.2.32 起缺省 True〕
     "window_tokens": None,           # 0.2.32: 这个窗的上下文大小; None = trigger_tokens / 0.88
     "block_cap_tokens": None,        # 0.2.32: 回忆块顶(token, 按 token_estimator 估); None = size_by_window 开着时取窗口×8%, 否则不设顶. 超了只收(指针→周记)、还超只记岔路账, 不自动砍

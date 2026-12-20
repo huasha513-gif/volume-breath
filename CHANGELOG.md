@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.34（2026-12-21，五样合包；分支 46tech/v0234-rollout-1221）
+
+- **待办本理账盖日期**（`lib/vb_stamp.py`；开关 `todo_stamp`、写法 `lang`）：窗报"整理好了"时在待办本最上面盖一行，一回一次，只加一行。
+- **月记/季记/年记**（`lib/vb_rollup.py`；`monthly_rollup`/`quarterly_rollup`/`yearly_rollup`）：周记之上再往上收，回忆块里被收的周记只剩一行；④栏按当下待办本重算；上限月 1500/季 1800/年 2200 字；`tools/rollup_backfill.py` 追平工具。
+- **背书考不出周记收走的卷的题**（`lib/engine.py`：`skip_vols = idx_only ∪ weekly_vols`）。
+- **老卷②栏收口**（配置 `todo_cleared_at`，缺省 None = 不收；`core.pointer_filter(cleared_before)`；`block_info.old_cleared`）。
+- **接回报真用量**（`hook.verify_graft`，新参数 `mail`）：头一次真请求核完后，屏上核对结果第一行写"这回接回真用量 X 万（开工估 Y 万）"，并补一张【呼吸·接回用量】纸条（`vb_mailbox.publish`，15 分钟有效）随下一次钩子带进窗，叫窗下一句先告诉对方。调用方自己不走钩子时传 `mail=False`，自己负责把这句话递给窗。单测 `tests/test_real_usage_0234.py`。
+- 测试：全套单测每文件隔离 HOME 跑，45 个文件全过。小窗真跑（复制件）五样都亲见。
+
+### 0.2.34 之一：待办本理账盖日期（原 46tech/todo-stamp-1221）
+
+- 窗报"整理好了"(`breath todo-done`)的那一刻，程序在这个窗的待办本最上面(第一个 `# ` 标题之后、第一条之前)插一行 `## 〔理账·YYYY-MM-DD 周X HH:MM 呼吸那回理的（卷 N）；这一行以上是之后新记的〕`(时刻取窗报整理好了那一刻，本地时区)。下一回呼吸再盖一行在它上面，看日期就知道哪件是哪天攒下来的。
+- 同一回呼吸只盖一次(run 目录里 `todo_stamped` 记号)；只加一行、别处不动；写法：断言新字节 ≥ 原字节、写临时文件、读到换之间文件被改过就重来、原子替换；盖不成只记日志，不拦呼吸。
+- 新配置：`todo_stamp`(缺省 True，False = 不盖)、`lang`("zh" 缺省中文星期；"en" 写英文星期和英文句子)。新文件 `lib/vb_stamp.py`，单测 `tests/test_todo_stamp_1221.py`。
+
 ## 0.2.33（2026-12-21，两处小修；分支 46tech/0233-1221，未发版）
 
 ### 一、原件在备份之后才写进会话的，接回瘦身不换存根（`46tech/stub-newer-than-backup-1221` 合入）

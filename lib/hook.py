@@ -79,7 +79,7 @@ def pop_messages(st, sid):
     return msgs
 
 
-def verify_graft(sid, st, path, usage_mode="latest"):
+def verify_graft(sid, st, path, usage_mode="latest", mail=True):
     """接回后第一次真请求来了: 按真用量核这回接回成没成(不往窗里敲命令量). 返回要给人看的一句(没到时候/核过了返回 None)."""
     v = st.get("verify")
     if not v or v.get("done"):
@@ -96,11 +96,31 @@ def verify_graft(sid, st, path, usage_mode="latest"):
         eng.write_calib(sid, overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
     eng.write_state(sid, verify={**v, "done": True, "post": use, "verdict": verdict, "why": why})
     fat = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), v.get("usage_over") or 0)   # 0.2.25 体检: 屏上也说一声
+    line = real_usage_line(use, v.get("est_graft"))
+    if mail:
+        tell_real_usage(sid, line)
     if verdict == "ok":
-        return f"【呼吸·核过了】接回生效：{why}。" + (f"\n【呼吸·体检】接回后的真用量 {use}，{fat}；回忆块或留下的原话比估的胖，值得查一下。" if fat else "")
+        return line + f"\n【呼吸·核过了】接回生效：{why}。" + (f"\n【呼吸·体检】接回后的真用量 {use}，{fat}；回忆块或留下的原话比估的胖，值得查一下。" if fat else "")
     if verdict == "fail":
-        return f"【呼吸·请看一眼】接回后用量没见降（{why}），接回可能没生效；要撤回可输入 /volume-breath:undo。"
-    return f"【呼吸·请看一眼】接回了，但从用量看不出生没生效（{why}）；看看开头那份回忆在不在。"
+        return line + f"\n【呼吸·请看一眼】接回后用量没见降（{why}），接回可能没生效；要撤回可输入 /volume-breath:undo。"
+    return line + f"\n【呼吸·请看一眼】接回了，但从用量看不出生没生效（{why}）；看看开头那份回忆在不在。"
+
+
+def real_usage_line(use, est):
+    """0.2.34: 接回后头一次真请求的真用量(万 token, 一位小数); 开工估没记就只写真用量."""
+    u = f"这回接回真用量 {int(use) / 10000:.1f} 万"
+    return u + (f"（开工估 {int(est) / 10000:.1f} 万）" if est else "") + "。"
+
+
+def tell_real_usage(sid, line):
+    """0.2.34: 真用量要叫窗第一句告诉她. 【呼吸·完成】纸条递出时真请求还没发生, 数拿不到, 所以头一次真请求核完后补一张纸条走钩子带进窗(随下一次 提交/工具/收尾 事件). 出错不拦."""
+    try:
+        if not sid:
+            return
+        vb_mailbox.Mailbox(sid).publish(f"【呼吸·接回用量】{line}你下一句话先把这个数告诉她（一句：真用量多少、开工估多少），再接着说你原本要说的。",
+                                        ttl_s=900, stale_at_graft=False)
+    except Exception:
+        pass
 
 
 def check_stale(sid, st):

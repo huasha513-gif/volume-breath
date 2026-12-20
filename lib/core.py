@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vb_imgsize  # noqa: E402
 import vb_stub  # noqa: E402
 import vb_cap  # noqa: E402
+import vb_rollup  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BIN)
@@ -3469,6 +3470,7 @@ class Run:
         self.plan_landmarks()
         self.plan_archive()
         self.weekly_step()
+        self.rollup_step()
 
     def write_body(self):
         """直调写一卷 → 程序核 → 不过照原话改(--fix-rounds 回) → 还不过就判红停 → 过了补来源标/沿用取代标记, 返回正文.
@@ -4404,7 +4406,7 @@ class Run:
         except Exception:
             pass
 
-    def pointer_filter(self, keep, main_book, stats):
+    def pointer_filter(self, keep, main_book, stats, cleared_before=False):
         """0.2.32 open_items_pointer: 归档卷眼前那份②里, 在待办正本里对得硬的件换成"→ 正本「原行开头…」"(只改回忆块里这一份); 对得软的原样留, 计入 stats."""
         lines = keep.rstrip("\n").split("\n")
         ci = keep_col_index(lines)
@@ -4412,7 +4414,7 @@ class Run:
             return keep
         items = split_items(lines[ci[1] + 1:ci[3]])
         bl, heads = main_book.split("\n"), id_heads(main_book, stop_at_appendix=True)
-        out_items, changed = [], False
+        out_items, changed, old_n = [], False, 0
         for it in items:
             first = it[0].strip()
             if first == "本卷无" or it[0].startswith(ARCH_NOTE):
@@ -4423,9 +4425,15 @@ class Run:
                 out_items.append([vb_cap.pointer_line(it, hit[1])])
                 stats["swapped"] += 1
                 changed = True
+            elif cleared_before:
+                old_n += 1
+                changed = True
             else:
                 out_items.append(it)
                 stats["kept"] += 1
+        if old_n:
+            out_items.append([f"另有 {old_n} 件老卷旧事，待办已清，不再摆（原文在原卷）"])
+            stats["old_cleared"] = stats.get("old_cleared", 0) + old_n
         if not changed:
             return keep
         new = lines[:ci[1] + 1] + [l for it in out_items for l in it] + lines[ci[3]:]
@@ -4499,6 +4507,54 @@ class Run:
         except Exception as ex:
             self.detour("周记写坏", f"周记这一步出错 {type(ex).__name__}: {ex}(不拦呼吸)")
 
+    def rollup_good(self):
+        """月记/季记/年记: 开工核 sha, 返回好的 {(档, key): 行}; 被动过的不用、记岔路账. 三个开关都关 = 空."""
+        sw = {t: bool(getattr(self.args, vb_rollup.SWITCH[t], False)) for t in vb_rollup.TIERS}
+        if not any(sw.values()):
+            return {}
+        good, bad = vb_rollup.rollup_verify(self.vols.dir)
+        for b in bad:
+            self.detour("周记被动过", b, need=True)
+        return {k: r for k, r in good.items() if sw.get(k[0])}
+
+    def rollup_step(self):
+        """月记/季记/年记: 呼吸后台、周记之后: 一回最多收一段(月→季→年先后). 来源 sha 核过才收; 写坏不收、记岔路账; 不拦呼吸."""
+        if not getattr(self.args, "weekly_rollup", False) or getattr(self.args, "dry_run", False):
+            return
+        try:
+            sw = {t: bool(getattr(self.args, vb_rollup.SWITCH[t], False)) for t in vb_rollup.TIERS}
+            if not any(sw.values()):
+                return
+            wgood, wbad = vb_cap.weekly_verify(self.vols.dir)
+            allidx = vb_rollup.rollup_index(self.vols.dir)
+            rgood, rbad = vb_rollup.rollup_verify(self.vols.dir, allidx)
+            for b in wbad + rbad:
+                self.detour("周记被动过", b, need=True)
+            ready = vb_rollup.tiers_ready(self.vols.entries, wgood, rgood, rollup_all=set(allidx), switches=sw, now=getattr(self.args, "rollup_now", None),
+                                          settle=getattr(self.args, "rollup_settle_days", None))
+            if not ready:
+                self.log("月/季/年记: 这回没有可收的")
+                return
+            tier, key, srcs, vols = ready[0]
+            wp = getattr(self.args, f"{tier}_words", None) or os.path.join(os.path.dirname(BIN), "words", vb_rollup.WORDS_FILE[tier])
+            words = open(wp, encoding="utf-8").read()
+            persona = self.load_persona()
+            if persona:
+                words = "〔我是谁，照这个口吻写〕\n" + persona + "\n\n" + words
+            texts = {k: (vb_cap.weekly_text(self.vols.dir, k) if tier == "monthly" else vb_rollup.rollup_text(self.vols.dir, vb_rollup.SRC_TIER[tier], k)) for k in srcs}
+            main = self.read_book(self.todo_book, "月季年记④") if self.todo_book else ""
+            ptr = self.weekly_pointer_lines(set(vols), main) if self.todo_book else None   # ④按当下的待办本重算(办完/作废的自然掉), 没有待办本就把来源的④并起来
+            row = vb_rollup.write_tier(
+                self.vols.dir, tier, key, srcs, vols, self.vols.entries, texts,
+                lambda prompt: self.call(f"{tier}_{key}", prompt, system=None, effort=getattr(self.args, "write_effort", None)),
+                words, max_chars=vb_rollup.cap_of(tier, key, getattr(self.args, "month_overrides", None)), retries=1, log=self.log, run=os.path.basename(self.dir),
+                open_override=ptr)
+            lab = vb_rollup.LABEL[tier]
+            self.log(f"{lab} {key}: " + (f"收了, 来源 {srcs}, {row['chars']} 字" if row else "没收成(岔路账有记)"))
+            self.result["rollup"] = {"tier": tier, "key": key, "sources": srcs, "ok": bool(row)}
+        except Exception as ex:
+            self.detour("周记写坏", f"月/季/年记这一步出错 {type(ex).__name__}: {ex}(不拦呼吸)")
+
     def assemble_block(self):
         act = self.vols.active(self.entries)
         arch = self.vols.archived(self.entries)
@@ -4520,12 +4576,17 @@ class Run:
                 good, bad = vb_cap.weekly_verify(self.vols.dir)
                 for b in bad:
                     self.detour("周记被动过", b, need=True)
+                shown = {}
                 for w, r in sorted(good.items()):
                     vs = set(r["vols"])
                     ents = [e for e in arch if e["vol"] in vs]
                     if len(ents) == len(vs) and all(v in idx_only for v in vs):
-                        weekly_texts.append(vb_cap.weekly_text(self.vols.dir, w).rstrip() + "\n" + vb_cap.weekly_pointer_line(r))
+                        shown[w] = vb_cap.weekly_text(self.vols.dir, w).rstrip() + "\n" + vb_cap.weekly_pointer_line(r)
                         collapsed |= vs
+                weekly_texts = list(shown.values())
+                rgood = self.rollup_good()
+                if rgood and shown:
+                    weekly_texts = vb_rollup.display(self.vols.dir, shown, rgood)
             except Exception as ex:
                 self.detour("周记被动过", f"拼周记出错 {type(ex).__name__}: {ex}(这回不用周记)", need=True)
                 weekly_texts, collapsed = [], set()
@@ -4539,8 +4600,9 @@ class Run:
         self.closed2_rows = []
         ptr_stats = {"swapped": 0, "kept": 0}
         use_ptr = bool(getattr(self.args, "open_items_pointer", False)) and bool(ctx["main"])
-        pfilter = (lambda k: self.pointer_filter(k, ctx["main"], ptr_stats)) if use_ptr else (lambda k: k)   # noqa: E731
-        digests = [render_digest(e, apply_superseded(pfilter(self.closed2_filter(e, self.vols.read(e["keep_file"], self.files), ctx)), sup_of(e["vol"])),
+        cleared_at = str(getattr(self.args, "todo_cleared_at", None) or "")[:10]
+        pfilter = (lambda k, e: self.pointer_filter(k, ctx["main"], ptr_stats, bool(cleared_at) and (e.get("end_local") or e.get("start_local") or "9")[:10] < cleared_at)) if use_ptr else (lambda k, e: k)   # noqa: E731
+        digests = [render_digest(e, apply_superseded(pfilter(self.closed2_filter(e, self.vols.read(e["keep_file"], self.files), ctx), e), sup_of(e["vol"])),
                                  self.vols.read(e["idx_file"], self.files), self.vols.dir, idx_only=e["vol"] in idx_only,
                                  toc=(e["vol"] not in no_toc) or bool(old_lines),
                                  toc_lines=(old_lines if e["vol"] in no_toc else 0), path_short=path_short and i > 0)
@@ -4566,7 +4628,7 @@ class Run:
         if cap and self.block_info["est_tokens"] > int(cap):
             self.detour("块超顶", f"回忆块约 {self.block_info['est_tokens']} token, 超过顶 {cap}; 已收的都收了(指针/周记), 不再自动砍, 请本人看", need=True)
         if use_ptr or collapsed or always:
-            self.block_info.update(pointer_swapped=ptr_stats["swapped"], weekly_vols=sorted(collapsed), always=bool(always))
+            self.block_info.update(pointer_swapped=ptr_stats["swapped"], old_cleared=ptr_stats.get("old_cleared", 0), weekly_vols=sorted(collapsed), always=bool(always))
         with open(os.path.join(self.dir, "block.txt"), "w", encoding="utf-8") as f:
             f.write(self.block)
         self.log(f"接回的回忆块: 现役 {len(act)} 卷 {self.block_info['vols']}、归档 {len(arch)} 卷 {self.block_info['archived']}"

@@ -54,6 +54,7 @@ import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
 import vb_health  # noqa: E402
 import vb_cap  # noqa: E402
+import vb_stamp  # noqa: E402
 from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -448,8 +449,33 @@ class Engine(Run):
         text = vb_cycle.start_prefix(getattr(self, "cyc", None), self.p, audit_on=self.auditor is not None or vb_cycle.inherited(getattr(self, "cyc", None)), who=self.cfg.get("human_label") or "对方") + text
         self.outbox.put(text, tries=360, retry_s=5.0)
 
+    def stamp_todo(self):
+        """窗报"整理好了"(只认这回开始以后的)那一刻, 给待办本最上面盖一行理账日期; 同一回只盖一次(run 目录里的记号文件); 出错只记日志."""
+        if not self.cfg.get("todo_stamp", True) or getattr(self.args, "dry_run", False):
+            return
+        mark = os.path.join(self.dir, "todo_stamped")
+        if os.path.exists(mark):
+            return
+        rep = vb_audit.reported_at(self.sid)
+        book = (getattr(self, "books", None) or {}).get("todo") or self.cfg.get("todo_book")
+        if not vb_flow.signal_valid(rep, self.started) or not book or not os.path.isfile(book):
+            return
+        when = datetime.datetime.fromtimestamp(rep).astimezone()
+        vol = getattr(self, "new_vol", None)
+        try:
+            ok = vb_stamp.stamp_book(book, when, vol, self.cfg.get("lang") or "zh")
+            with open(mark, "w", encoding="utf-8") as f:
+                f.write(f"{when.isoformat(timespec='seconds')} {'ok' if ok else 'fail'}\n")
+            self.log(f"待办本盖理账日期{'好了' if ok else '没盖成(不拦呼吸)'}: {book}")
+        except Exception as ex:
+            self.log(f"待办本盖理账日期出错 {type(ex).__name__}: {ex}(不拦呼吸)")
+
     def audit_hold(self):
         """True = 核账兵还没收完(或刚递的纸条窗还在读), 先别接回."""
+        try:
+            Engine.stamp_todo(self)
+        except Exception as ex:   # 盖章是顺手的事, 出什么错都不拦呼吸
+            self.log(f"待办本盖理账日期出错 {type(ex).__name__}: {ex}(不拦呼吸)")
         if self.auditor is None:
             self.outbox.flush()
             return self.outbox.pending()
@@ -1012,7 +1038,7 @@ class Engine(Run):
             ans = bq.claude_answerer(a["claude_bin"], a["quiz_model"], os.path.join(self.dir, "calls"), effort="medium")
             os.makedirs(os.path.join(self.dir, "calls"), exist_ok=True)
             rec = bq.run_quiz(self.sid, block, self.vols.dir, ans, n=a["quiz_n"], min_ok=a["quiz_min"], rng=random.Random(seed),
-                              seed=seed, model=a["quiz_model"], skip_vols=set((self.block_info or {}).get("idx_only") or []))
+                              seed=seed, model=a["quiz_model"], skip_vols=set((self.block_info or {}).get("idx_only") or []) | set((self.block_info or {}).get("weekly_vols") or []))
             with open(os.path.join(self.dir, "quiz_result.json"), "w", encoding="utf-8") as f:
                 json.dump(rec, f, ensure_ascii=False, indent=1)
             q = {k: rec.get(k) for k in ("score", "n", "min", "passed", "error")}
