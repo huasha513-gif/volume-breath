@@ -204,7 +204,7 @@ class AskAfterReply(Base):
         self.assertIn("找一次", self.e.said[0])
         self.step(shift=1000)
         self.assertEqual(len(self.e.said), 2)
-        self.assertIn("能打电话", self.e.said[1])
+        self.assertIn("网页语音或短信", self.e.said[1])
 
     def test_ask_dropped_if_she_spoke_again_before_delivery(self):
         A.mark_reported("sid26", now=time.time() - 3000)

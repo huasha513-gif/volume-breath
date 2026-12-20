@@ -449,5 +449,56 @@ class CutMode(Base):
         self.assertLess(stub_chars, sum(s0.recs[u]["chars"] for u in pres0) * 0.8)
 
 
+class NewerThanBackup(Graft):
+    """46tech/stub-newer-than-backup-1221: 备份之后才写进会话的原件, 备份里没有它, 不换存根(否则"原件在备份第 N 条"指空, 接回核对必停)."""
+    def setup_cut(self):
+        self.stub_on()
+        s, p = self.plan()
+        pres = core.kept_uuids(s, s.chain()[p["head_pos"]:])
+        big = [u for u in pres if u in self.marks["big"]]
+        self.assertGreater(len(big), 1)
+        size = s.recs[big[0]]["off"] + s.recs[big[0]]["len"]       # 备份只到第一个大结果(含): 其余大结果是备份之后才写的
+        data = open(self.p, "rb").read()[:size]
+        open(self.backup, "wb").write(data)
+        return s, p, big, size
+
+    def test_no_stub_for_originals_past_backup_and_check_passes(self):
+        s, p, big, size = self.setup_cut()
+        r = self.shell(p, s)
+        r.result = {"backup": self.backup, "backup_size": size}
+        blob, info, preserved = r.prepare_graft()
+        stubbed = {json.loads(x)["stubOf"]["uuid"] for x in blob.decode().splitlines()[:-2]}
+        self.assertEqual(stubbed, {big[0]})
+        for u in big[1:]:
+            self.assertIn(u, preserved)
+        with open(self.p, "ab") as f:
+            f.write(blob)
+        self.assertEqual(core.Session(self.p).check_stubs(preserved, self.backup), [])
+
+    def test_check_stubs_flags_original_missing_from_backup(self):
+        s, p, big, size = self.setup_cut()
+        r = self.shell(p, s)
+        r.result = {"backup": self.backup}          # 老写法(不知道备份多长): 照旧给存根, 核对要明说原件不在备份里
+        blob, info, preserved = r.prepare_graft()
+        with open(self.p, "ab") as f:
+            f.write(blob)
+        bad = core.Session(self.p).check_stubs(preserved, self.backup)
+        self.assertTrue(any("备份之后才写进会话" in x for x in bad))
+
+    def test_stub_n_est_counts_only_inside_backup(self):
+        """0.2.33: 切点估量 stub_n_est 也只数备份范围内的(跟 build_stubs 同口径)."""
+        self.stub_on()
+        s, p = self.plan()
+        pres = core.kept_uuids(s, s.chain()[p["head_pos"]:])
+        big = [u for u in pres if u in self.marks["big"]]
+        size = s.recs[big[0]]["off"] + s.recs[big[0]]["len"]
+        full = core.plan_cut(s, 30000, graft_cap=None, recall_est=1000, pack_est=1000, overhead=0)
+        part = core.plan_cut(s, 30000, graft_cap=None, recall_est=1000, pack_est=1000, overhead=0, backup_size=size)
+        self.assertEqual(full["stub_n_est"], len(big))
+        self.assertEqual(part["stub_n_est"], 1)
+        none = core.plan_cut(s, 30000, graft_cap=None, recall_est=1000, pack_est=1000, overhead=0, backup_size=None)
+        self.assertEqual(none["stub_n_est"], full["stub_n_est"])
+
+
 if __name__ == "__main__":
     unittest.main()

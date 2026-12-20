@@ -430,7 +430,9 @@ class Session:
                         bad.append(f"存根 {u[:8]} 的原件行 sha 跟 stubOf 记的不一样")
                     if bf:
                         bf.seek(o["off"])
-                        if bf.read(o["len"]) != raw:
+                        if o["off"] + o["len"] > os.path.getsize(backup):
+                            bad.append(f"存根 {u[:8]} 的原件在备份之后才写进会话, 备份里没有它")
+                        elif bf.read(o["len"]) != raw:
                             bad.append(f"存根 {u[:8]} 的原件在备份里同一位置的字节不一样")
         finally:
             if bf:
@@ -667,7 +669,7 @@ def estimate_recall(sess, ch):
 
 
 def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=TOPIC_GAP_MIN, band=CUT_BAND,
-             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None, overhead=None):
+             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None, overhead=None, backup_size=None):
     """分卷版选切点: 日界 > 换话题处 > 对方一句完整话的开头(离目标最近) > 老兜底. 都只认人完整的一句当保留段开头(绝不劈开一句话).
     0.2.10: 上限按"接回后总量"算: graft_cap(接回后目标上限; 没配 = 回忆块+开场包+GRAFT_OVER_DEFAULT×keep_raw)
     减回忆块估量、减开场包估量, 才是留下的原话最多多少(allowed); 每一档都不许超它.
@@ -756,7 +758,8 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
         p["stub_cut_mode"] = "shrink" if shrink else "more_raw"
         p["stub"] = sp.dump()
         p["est_keep_nostub"] = int(sum(k0[pos:]))
-        p["stub_n_est"] = sum(1 for r in recs[pos:] if r.get("trs") and vb_stub.saved_chars(r["trs"], sp) > 0)
+        p["stub_n_est"] = sum(1 for r in recs[pos:] if r.get("trs") and not (backup_size and r["off"] + r["len"] > backup_size)
+                              and vb_stub.saved_chars(r["trs"], sp) > 0)      # 0.2.33: 原件在备份之后的不换存根, 不算
     p["est_graft"] = int(p["est_keep"] + rec_t + pack_t)      # 接回后总量估(留下的原话 + 回忆块 + 新贴的开场包)
     p["est_dropped"] = int(sum(est[pos:]) - sum(kest[pos:]))     # 保留段里不进名单的开场包/探针约占多少
     # 接回后核成败用: 这回写成卷的那一段(不算里头的开场包——接回后系统会重新贴一份, 一进一出)约占多少. 估出来的全长比真用量还大
@@ -3154,7 +3157,7 @@ class Run:
         p = plan_cut(self.sess, a.keep_raw, a.head_uuid, a.day_gap_h, a.topic_gap_min, tuple(a.cut_band),
                      tuple(a.day_band),
                      graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"),
-                     overhead=self.overhead_hint())
+                     overhead=self.overhead_hint(), backup_size=self.result.get("backup_size") if self.result.get("backup") else None)
         self.est_written = p["est_written"]
         base = (p["model_in_file"] or "").split("[")[0]
         model = self.args.model or self.model_arg
@@ -4690,13 +4693,15 @@ class Run:
         副本的 parentUuid 接名单里它前面那条(读档时 CC/插件都按名单重接, 这里只是让每行自己说得通); 副本排在分界线前面追加."""
         p = vb_stub.Params.load(self.p["stub"])
         backup = self.result.get("backup") or self.path
+        bsize = self.result.get("backup_size") if self.result.get("backup") else None
         out, rows, saved_chars, n_txt, n_media = [], [], 0, 0, 0
         prev = None
         with open(self.path, "rb") as f:
             for u in preserved:
                 r = self.sess.recs[u]
                 new = None
-                if r.get("trs") and r["type"] == "user" and not r.get("stub_of"):
+                newer = bool(bsize) and r["off"] + r["len"] > bsize     # 原件是备份之后才写进会话的: 备份里没有它, 存根里"原件在备份第 N 条"会指空, 不换存根, 原样留着
+                if r.get("trs") and r["type"] == "user" and not r.get("stub_of") and not newer:
                     d = self.sess.record(u)
                     skip = [n in HER_CALL_TOOLS for n in (r.get("tools") or [])] if HER_CALL_TOOLS else ()
                     f.seek(r["off"])

@@ -162,7 +162,7 @@ class ReachAndFallback(Base):
         engine.Engine.reach_step(e, reach, time.time() + 62)
         e.outbox.flush()
         self.assertEqual(len(e.said), 2)
-        self.assertIn("能打电话就打电话", e.said[1])
+        self.assertIn("网页语音或短信", e.said[1])
         engine.Engine.reach_step(e, reach, time.time() + 4000)
         e.outbox.flush()
         self.assertEqual(len(e.said), 2)                              # 两级以后不再递
