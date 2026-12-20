@@ -17,11 +17,22 @@ import vb_session  # noqa: E402
 CFG = dict(config.DEFAULTS)
 
 
-class Estimator(unittest.TestCase):
-    def test_defaults_unchanged(self):
-        self.assertEqual(config.DEFAULTS["token_estimator"], "flat")
-        self.assertEqual(config.DEFAULTS["think_deduct"], "share")
-        self.assertEqual(config.DEFAULTS["verify_usage"], "latest")
+class OldDefaults(unittest.TestCase):
+    """0.2.32 起配置缺省是 cjk/tokens/first; 这里钉死 core 模块级老值(别的单测应用过配置会把全局改掉)."""
+    def setUp(self):
+        for k, v in (("TOKEN_ESTIMATOR", "flat"), ("THINK_DEDUCT", "share")):
+            pt = mock.patch.object(core, k, v)
+            pt.start()
+            self.addCleanup(pt.stop)
+
+
+class Estimator(OldDefaults):
+    def test_config_defaults_are_new_since_0232(self):
+        self.assertEqual(config.DEFAULTS["token_estimator"], "cjk")
+        self.assertEqual(config.DEFAULTS["think_deduct"], "tokens")
+        self.assertEqual(config.DEFAULTS["verify_usage"], "first")
+
+    def test_core_module_defaults_unchanged(self):
         self.assertEqual(core.TOKEN_ESTIMATOR, "flat")
         self.assertEqual(core.THINK_DEDUCT, "share")
         self.assertEqual(core.est_tokens("一二三四五六七八九十"), 8)             # 老样子: 字数×0.8
@@ -65,7 +76,7 @@ def types_ns(**kw):
     return types.SimpleNamespace(**kw)
 
 
-class ThinkDeduct(unittest.TestCase):
+class ThinkDeduct(OldDefaults):
     RECS = [{"chars": 100}, {"chars": 200, "think": 150, "think_t": 30}, {"chars": 50, "think": 50, "think_t": 5}, {"chars": 80, "drop": "pack", "think": 10}]
     EST = [10.0, 40.0, 8.0, 30.0]
 
@@ -124,7 +135,7 @@ class ConfigApply(unittest.TestCase):
         engine.apply_core_config(dict(CFG, token_estimator="bogus", think_deduct="bogus"))
         self.assertEqual((core.TOKEN_ESTIMATOR, core.THINK_DEDUCT), ("flat", "share"))
         engine.apply_core_config(dict(CFG))
-        self.assertEqual((core.TOKEN_ESTIMATOR, core.THINK_DEDUCT), ("flat", "share"))
+        self.assertEqual((core.TOKEN_ESTIMATOR, core.THINK_DEDUCT), ("cjk", "tokens"))
 
 
 def _line(**kw):

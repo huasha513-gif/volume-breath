@@ -189,7 +189,7 @@ if __name__ == "__main__":
 
 class NotHerMarkersTest(unittest.TestCase):
     def test_bracket_marker_and_still_running_not_hers(self):
-        from lib import core as C
+        C = core
         self.assertIsNone(C._call_reply('User replied: "[unclear]"', "ringback-voice/converse"))
         self.assertIsNone(C._call_reply("[unclear]", "ringback-voice/listen"))
         self.assertIsNone(C._call_reply("MCP tool vc_listen still running after 120s; continuing in background", "ringback-video/vc_listen"))

@@ -53,6 +53,7 @@ import vb_flow  # noqa: E402
 import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
 import vb_health  # noqa: E402
+import vb_cap  # noqa: E402
 from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -256,6 +257,7 @@ class Engine(Run):
             # 0.2.10: 开始纸条在起笔写卷之前就排进队(写卷一开头就失败也照发, 窗不会只收到"建账本"那句就没下文)
             self.mail = vb_mailbox.Mailbox(self.sid) if self.cfg.get("note_via_hook", True) else None   # 0.2.31: 递不进输入框的纸条改走钩子(配置 note_via_hook)
             self.outbox = vb_audit.Outbox(self.say, log=self.log, mail=self.mail, mail_ttl_s=float(self.cfg.get("note_hook_ttl_s") or 1800))
+            self.outbox.detour = self.detour
             self.hw = HumanWatch(self.path)
             self.audit_begin()
             self.send_start_note()
@@ -828,6 +830,19 @@ class Engine(Run):
                 resumed=True, shown=False, quiz=None, quiz_shown=False, verify=verify)
 
     # —— 接回后: 背书考 ——
+    def detour_lead(self):
+        """0.2.32: 【呼吸·岔路】那一段(带换行结尾); 关了/一次岔路都没有/出错 → 空串."""
+        try:
+            if not self.cfg.get("detour_report", True):
+                return ""
+            rows = vb_cap.detour_rows(self.vols.dir, os.path.basename(self.dir))
+            if rows:
+                self.result["detours"] = len(rows)
+            return vb_cap.detour_note(rows)
+        except Exception as ex:
+            self.log(f"岔路那一段没生成 {type(ex).__name__}: {ex}(不拦呼吸)")
+            return ""
+
     def words_note(self):
         """0.2.22: 【呼吸·完成】最前面说一句这回写回忆用的哪版摘要词; 跟插件自带版不一样再加一句警告. 出错不拦呼吸."""
         try:
@@ -844,7 +859,9 @@ class Engine(Run):
             if lead and vnote and not lead.endswith("\n"):
                 lead += "\n"
             hl = getattr(self, "health_lead", None)
-            health = hl() if hl is not None else ""      # 0.2.25: 程序自己查出不对劲的, 放在最前面点名
+            health = hl() if hl is not None else ""
+            dl = getattr(self, "detour_lead", None)
+            health = (dl() if dl is not None else "") + health      # 0.2.32: 岔路账: 这回走过不是正路的路就先说一段      # 0.2.25: 程序自己查出不对劲的, 放在最前面点名
             self.outbox.put(health + lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0, stale_at_graft=False)
             gn = self.gap_count()
             if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
@@ -944,6 +961,7 @@ class Engine(Run):
                 return
             self.log(f"体检: 接回后头一次请求的真用量 {use}, {why}")
             self.result["health_usage"] = {"real": use, "why": why}
+            getattr(self, "detour", lambda *a, **k: None)("估量差超一成", f"接回后真用量 {use}: {why}")
             self.outbox.put(vb_notes.render("health_usage", None, real=use, why=why, run_dir=self.dir), tries=40, retry_s=3.0, stale_at_graft=False)
             t0 = time.time()
             while self.outbox.items and time.time() - t0 < 120:
@@ -1002,6 +1020,8 @@ class Engine(Run):
             self.result["quiz"] = q
             self.save()
             self.st(quiz=q, quiz_shown=False)
+            if rec.get("passed") is False:
+                getattr(self, "detour", lambda *a, **k: None)("背书考没过", f"背书考 {rec['score']}/{rec['n']}(线 {rec['min']}) 没过", need=True)
             self.log(f"背书考: {rec['score']}/{rec['n']}(线 {rec['min']}) "
                      f"{'过' if rec['passed'] else ('没过' if rec['passed'] is False else '没考成')}"
                      f"{'; ' + str(rec['error']) if rec.get('error') else ''}")

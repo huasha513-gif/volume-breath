@@ -83,9 +83,9 @@ DEFAULTS = {
     "health_active_max": None,       # 体检: 现役卷(不算老式卷)多过这么多卷就报; None = archive_full_keep + 3; 0 = 这一样不查
     "health_usage_over": 0.10,       # 体检: 接回后头一次真请求的用量比估的多出这个比例就报(超过 graft_cap 也报); 0 = 只看 graft_cap
     "health_think_share": 0.10,      # 体检: 只在 count_thinking=true 时有用——留下的原话里思考块占到这个比例就报(估量算了它们, 重新读档后不再送); 0 = 这一样不查
-    "think_deduct": "share",         # 0.2.31(分支): 估保留量扣思考块的口径. "share"(缺省, 老样子) = 按字数占比扣; "tokens" = 按思考块自己折的 token 扣(思考块多是英文, 占比法多扣约一半). count_thinking 关着时才有用
-    "token_estimator": "flat",       # 0.2.31(分支): 回忆块/新卷折 token 的算法. "flat"(缺省, 老样子) = 字数×0.8; "cjk" = 按汉字/英数/标点分别折(2026-12-21 实测: 回忆块字数×0.8 少估 15% 上下, 这个误差 <1%)
-    "verify_usage": "latest",        # 0.2.31(分支): 接回后拿哪一次真请求的用量去核/校固定量/体检. "latest"(缺省, 老样子) = 当时会话文件里最后一次; "first" = 分界线之后头一次(窗接回后头一轮自己干的活不算进去)
+    "think_deduct": "tokens",         # 0.2.31(分支): 估保留量扣思考块的口径. "tokens"(0.2.32 起缺省) = 按思考块自己折的 token 扣; "share"(老样子) = 按字数占比扣(思考块多是英文, 占比法多扣约一半). count_thinking 关着时才有用
+    "token_estimator": "cjk",       # 0.2.31(分支): 回忆块/新卷折 token 的算法. "flat"(老样子) = 字数×0.8; "cjk"(0.2.32 起缺省) = 按汉字/英数/标点分别折(2026-12-21 实测: 回忆块字数×0.8 少估 15% 上下, 这个误差 <1%)
+    "verify_usage": "first",        # 0.2.31(分支): 接回后拿哪一次真请求的用量去核/校固定量/体检. "latest"(老样子) = 当时会话文件里最后一次; "first"(0.2.32 起缺省) = 分界线之后头一次(窗接回后头一轮自己干的活不算进去)
     "count_thinking": False,         # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块; 重新读档后 Claude Code 不再送旧的思考块, 缺省不算(留下的真原话会比以前多一成上下, 总量更贴近 keep_raw / graft_cap); True = 老口径
     "archive_toc_keep": 0,           # 0.2.30: 回忆块里只有最近这么多个归档卷摆"一行一事的目录", 更老的卷目录行换成一行"卷 X–Y 的目录在 <archive 路径>, 要翻去读原卷"(②没办完的照留); 0(缺省) = 每个归档卷都摆, 跟以前字节一样; 改回 0 即退回
     "archive_toc_old_lines": 0,      # 0.2.30 甲案: 需要 archive_toc_keep>0 才有效. >0 时, 最近 archive_toc_keep 个归档卷目录照旧全摆, 更老的卷每卷最多留这么多行目录(带★的先留, 不够再按段号均匀取; 末尾一行写"这一卷目录共 n 行, 其余在 archive/vol_NNNN.idx.md"); 目录行数 <= 这个数的卷原样; 0(缺省) = 更老的卷整卷拿掉目录(archive_toc_keep 原行为)
@@ -96,9 +96,17 @@ DEFAULTS = {
     "stub_tail_tokens": 300,
     "stub_cut_mode": "shrink",       # 0.2.29: 开了 stub_tool_results 时切点怎么算. "shrink"(缺省) = 切点照没存根的估量选(跟关着时同一个切点), 选定后再换存根, 接回后总量真降; "more_raw" = 切点按换后的估量选, 同样的预算往前多留原话(总量几乎不降)
     "stub_tool_images": True,        # stub_tool_results 开着时, 工具结果里的图也换成一行说明(对方自己发的图不动)
-    "note_via_hook": False,          # 0.2.31: 纸条递不进输入框(窗在忙/框里有草稿)时放进待递队列, 下一次钩子醒来(每个工具之后/对方下一句话/一轮结束)把它当 additionalContext 带进模型那一轮; False = 老样子(只往输入框打字, 试满放过)
+    "note_via_hook": True,          # 0.2.31: 纸条递不进输入框(窗在忙/框里有草稿)时放进待递队列, 下一次钩子醒来(每个工具之后/对方下一句话/一轮结束)把它当 additionalContext 带进模型那一轮; False = 老样子(只往输入框打字, 试满放过); 0.2.32 起缺省 True
     "note_hook_stop": "context",     # 0.2.31: 一轮结束(Stop 钩子)时怎么带: "context" = hookSpecificOutput.additionalContext(新版 CC, 不当错误显示); "block" = decision:block + reason(老版 CC 也认, 屏上会显示成钩子拦截); "off" = 一轮结束时不带(只在每个工具之后/对方下一句话时带)
     "note_hook_ttl_s": 1800,         # 0.2.31: 待递队列里的纸条最多等多少秒, 过了就作废(移进 expired/, 不删)
+    "detour_report": True,           # 0.2.32: 岔路账: 程序每走一回不是正路的路记一行到 <卷册>/detours.jsonl, 接回时有就在【呼吸·完成】前面递一段【呼吸·岔路】; 一次都没有不递; False = 不递(照样记账)
+    "always_note_path": "~/.claude/volume-breath/always/note.md",        # 0.2.32: 小本子(md 文件): 文件在就把它原文一字不碰摆在回忆块最前面(超 1500 字不摆、记岔路账); 文件不存在 = 静默不摆(不报错、不记账); None 或 "" = 关; 缺省指 ~/.claude/volume-breath/always/note.md
+    "open_items_pointer": True,     # 0.2.32: True = 回忆块里归档卷②没办完的事, 在待办正本里对得硬的换成"→ 正本「原行开头…」"指针(程序生成; 原卷、待办本不动); False = 不换 〔0.2.32 起缺省 True〕
+    "weekly_rollup": True,          # 0.2.32: True = 老归档卷(整卷原文已不在眼前、满 3 天)按周收成周记, 回忆块里只剩一行指到周记; False = 不收 〔0.2.32 起缺省 True〕
+    "weekly_words": None,            # 0.2.32: 写周记的说明书; None = 插件自带 words/weekly_words.md
+    "size_by_window": True,         # 0.2.32: True = block_cap_tokens / keep_raw / graft_cap / cut_band 缺省按窗口大小比例出(配置里自己写了的不动), 见 window_tokens 〔0.2.32 起缺省 True〕
+    "window_tokens": None,           # 0.2.32: 这个窗的上下文大小; None = trigger_tokens / 0.88
+    "block_cap_tokens": None,        # 0.2.32: 回忆块顶(token, 按 token_estimator 估); None = size_by_window 开着时取窗口×8%, 否则不设顶. 超了只收(指针→周记)、还超只记岔路账, 不自动砍
     "block_auto_compact": False,     # True: 有呼吸在管的会话里, 拦下 CC 自己的自动压缩(PreCompact 钩子; 写卷失败时可能撞墙, 默认不拦)
 }
 
@@ -121,6 +129,7 @@ def load(cwd=None):
         with open(p, encoding="utf-8") as f:
             user = json.load(f)
         cfg.update({k: v for k, v in user.items() if k in DEFAULTS})
+        cfg["_user_keys"] = sorted(user)
         cfg["_old_mode"] = "mode" in user
         cfg["_unknown"] = sorted(set(user) - set(DEFAULTS) - {"mode"})
     except FileNotFoundError:
@@ -128,6 +137,13 @@ def load(cwd=None):
     except ValueError as ex:
         cfg["_error"] = f"配置文件读不懂: {p}: {ex}"
     cfg["_path"] = p
+    cfg.setdefault("_user_keys", [])
+    try:
+        import vb_cap
+        for k, v in vb_cap.resolve_sizes(cfg, cfg["_user_keys"]).items():
+            cfg[k] = v
+    except ImportError:
+        pass
     cfg["words"] = cfg["words"] or os.path.join(PLUGIN_ROOT, "words", "summary_words.md")
     cfg["claude_bin"] = cfg["claude_bin"] or os.environ.get("VOLUME_BREATH_CLAUDE") or os.environ.get("CLAUDE_CODE_EXECPATH") or shutil.which("claude") or "claude"
     files = []

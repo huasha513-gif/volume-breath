@@ -323,6 +323,14 @@ class Outbox:
         self.hold_until = 0.0
         self.mail = mail            # 0.2.31: vb_mailbox.Mailbox 或 None(None = 老样子, 递不进就重试到放过); 有的话: 第一回递不进输入框就把纸条放进待递队列, 钩子下次醒来带进模型那一轮
         self.mail_ttl_s = mail_ttl_s
+        self.detour = None          # 0.2.32: 岔路账回调 detour(kind, text, need=False), 引擎设; None = 不记
+
+    def _det(self, kind, text, need=False):
+        if self.detour is not None:
+            try:
+                self.detour(kind, text, need)
+            except Exception:
+                pass
 
     def put(self, text, tries=SAY_TRIES, retry_s=SAY_RETRY_S, still_valid=None, on_sent=None, on_drop=None,
             silent_since=None, stale_at_graft=True):
@@ -400,6 +408,7 @@ class Outbox:
                 o["mid"] = self._mail_do(self.mail.publish, txt, self.mail_ttl_s, o.get("silent_since"), o.get("stale", True))
                 if o["mid"]:
                     self.log(f"纸条递不进输入框, 放进待递队列(下一次钩子醒来带进窗): {txt[:40]}…")
+                    self._det("纸条改走钩子", f"纸条递不进输入框, 改走钩子带进来: {txt[:30]}")
             o["tries"] += 1
             o["at"] = t + o["retry"]
             if o["tries"] >= o["max"]:
@@ -410,6 +419,7 @@ class Outbox:
                     self._call(o.get("sent"))
                 else:
                     self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {str(txt)[:60]}")
+                    self._det("纸条被丢", f"纸条试了 {o['max']} 次没递进窗被放过: {str(txt)[:30]}", need=True)
                     self._call(o.get("drop"))
             break
 
@@ -603,6 +613,7 @@ class Auditor:
         self.finished = True
         self.finished_at = getattr(self, "now", time.time)()
         self.result = {"ok": False, "why": why}
+        getattr(getattr(self, "box", None), "_det", lambda *a, **k: None)("核账兵没跑成", f"核账兵没跑成: {str(why)[:80]}", need=True)
         wd = self.au["wd"] if self.au else "(没建工地)"
         self.note("audit_fail_forced" if self.forced else "audit_fail", why=why, path=wd)
 

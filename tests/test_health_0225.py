@@ -19,6 +19,7 @@ import vb_health as H  # noqa: E402
 import vb_notes as N  # noqa: E402
 
 CFG = {k: config.DEFAULTS[k] for k in config.DEFAULTS}
+CFG["verify_usage"] = "latest"      # 0.2.32 起缺省 first; 这些单测桩的是 last_usage
 
 
 class Pure(unittest.TestCase):
@@ -88,6 +89,12 @@ class Pure(unittest.TestCase):
 
 
 class Thinking(unittest.TestCase):
+    def setUp(self):
+        for k, v in (("TOKEN_ESTIMATOR", "flat"), ("THINK_DEDUCT", "share")):
+            pt = mock.patch.object(core, k, v)
+            pt.start()
+            self.addCleanup(pt.stop)
+
     def test_lean_counts_thinking_and_stats(self):
         d = {"uuid": "a", "type": "assistant", "message": {"model": "m", "content": [
             {"type": "thinking", "thinking": "想" * 50, "signature": "s" * 50}, {"type": "text", "text": "好"}], "usage": {}}}

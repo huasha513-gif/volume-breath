@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.32（2026-12-21，回忆块封顶；分支 46tech/memory-cap-1221 合入 main，并把新开关与 0.2.31 的开关改缺省开）
+
+### 新功能（`lib/vb_cap.py`，core/engine 接线；单测 `tests/test_cap_1221.py`）
+- **岔路账（`detour_report`）**：程序每走一回不是正路的路记一行 `<卷册>/detours.jsonl`（纸条被丢/改走钩子、归档跳过/卡住、核对放过、兜底接线、估量差超一成、背书考没过、核账兵没跑成、周记写坏/被动过、指针对得软、小本子超长、块超顶）；接回时有就在【呼吸·完成】前面递一段【呼吸·岔路】，一次都没有不递；记账出错不抛、不拦呼吸。
+- **小本子（`always_note_path`）**：一个 md，原文一字不碰摆在回忆块最前面；超 1500 字不摆并记岔路账；**文件不存在静默不摆（不报错、不记账）**，所以没写小本子的人块跟原来一样。
+- **指针（`open_items_pointer`）**：归档卷②没办完的事，在待办正本里对得硬的换成一行"→ 正本「原行开头…」"；对不上正本的每件只留一行"卷 N 「原行开头 16 字…」(翻原卷)"，一件不丢；对得软的原样留、记岔路账。原卷、待办本不动。
+- **周记（`weekly_rollup`、`weekly_words`）**：老归档卷（整卷原文已不在眼前、满 3 天）按周收成周记，一回一段、整周满 3 天才收；周记进 `weekly_index.jsonl` 记 sha，下回开工校验，被动过就不用并记岔路账；收进周记的卷不再瘦身；周记收成后，`landmark_mode=recent` 时从那几卷目录里挑带 ★、带原话的行最多 2 行续进情感地标。说明书 `words/weekly_words.md`。积压的周用 `tools/weekly_backfill.py` 一次追平。引号里的原话一字不收（程序核）。
+- **按窗口大小出尺寸（`size_by_window`、`window_tokens`、`block_cap_tokens`）**：`block_cap_tokens` 缺省 = 窗口×8%（1m 窗 8 万）；`keep_raw`/`graft_cap`/`cut_band` 配置里没写才按窗口比例出（1m 窗 24 万/37 万/[0.5,1.1]）。超顶只收（指针→周记），还超只记一笔"块超顶"，不自动砍。
+- 复制件实测（46tech 卷册，cjk 估法）：回忆块 12.2 万 → 8.19 万 token（顶 8 万，差 1.9K 只记岔路账）；27B 用他自己的头：块 27.4K → 20.1K。
+
+### 缺省改动（这一版新开关缺省开，退回见 README）
+- 缺省开：`detour_report`、`always_note_path`（指 `~/.claude/volume-breath/always/note.md`，没有文件就跳过）、`open_items_pointer`、`weekly_rollup`、`size_by_window`。
+- 0.2.31 的开关也改缺省开：`note_via_hook`=true、`token_estimator`="cjk"、`think_deduct`="tokens"、`verify_usage`="first"。（core 模块里的老值没动：没读配置的调用方仍是 flat/share。）
+- 每个都可在配置里写回老值退回。
+
+### 测试
+- 全套 595 条（隔离数据目录与 HOME）全过。顺手修：`test_note_hook_1221` 按缺省开校对；`test_fat_1221`/`test_health_0225` 钉死 core 老值，避免别的单测应用配置后串味；`test_her_sources` 里 `from lib import core` 改成已导入的 core。
+- **没在真窗里跑过**：真呼吸里周记的真路径（跨周界、sha 校验）、地标续写落进真 landmarks.md、接回后真用量与估的差、"块超顶"那笔会不会天天记。
+
 ## 0.2.31（2026-12-21，合包：纸条走钩子 + 接回估重修正；分支 46tech/0231-1221，未发版）
 
 ### 一、纸条窗忙递不进改走待递队列
