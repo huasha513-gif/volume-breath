@@ -137,6 +137,12 @@ OPEN_PACK_TYPES = ("instructions", "skill_listing", "deferred_tools_delta", "def
 DROP_OPEN_PACK = True            # False = 保留段原样全留(老做法)
 DROP_PROBE = True                # 保留段里 /context 的输出(带终端颜色码, 一份上万 token)也不留
 COUNT_THINKING = False           # 0.2.27: 估"留下的原话接回后占多少"时算不算思考块. 重新读档以后 Claude Code 不再把旧的思考块送进请求(实测), 缺省不算; True = 老口径(0.2.26 及以前)
+THINK_DEDUCT = "share"           # 0.2.31(分支): 估保留量时扣思考块用什么口径. "share"(缺省, 老样子) = 按字数占比扣; "tokens" = 按思考块自己的字符构成折 token 扣
+                                 # (思考块多是英文, 每字只有中文的四分之一上下; 按字数占比扣会多扣约一半, 留下的原话被估低一成). 只在 COUNT_THINKING 关着时有用
+TOKEN_ESTIMATOR = "flat"         # 0.2.31(分支): 文本(回忆块/新卷)折 token 的算法. "flat"(缺省, 老样子) = 字数×TOKENS_PER_CHAR; "cjk" = 按中文/英数/标点分别折(2026-12-21 实测拟合)
+# 按字符种类折 token 的权重(2026-12-21 用 count_tokens 真数 10 份文本拟合: 回忆块各段、开场包各块、思考块; 回忆块误差 <1%, 留一法 <7%).
+# 汉字和全角标点 1.28; 英文字母数字 0.37; ASCII 标点符号 0.88; 空白 0(并进相邻词); 其他(emoji 等) 4.0.
+CJK_WEIGHTS = {"cjk": 1.28, "alnum": 0.37, "punct": 0.88, "space": 0.0, "other": 4.0}
 IMAGE_COUNT = "fixed"            # 图怎么估: "fixed"=一张固定 IMAGE_FIXED_CHARS 字; "by_size"=按宽高(vb_imgsize, 一格 IMAGE_PATCH 像素见方一个 token)
 IMAGE_FIXED_CHARS = 4000
 STUB_TOOL_RESULTS = False        # 0.2.29: True = 接回时保留段里大的工具结果换成存根(头尾各 STUB_HEAD/TAIL_TOKENS + 一行原件在哪), 切点估量也按换后的量算; 对方的话/我的话/对方发的图不动
@@ -239,6 +245,9 @@ def _lean(d, idx):
                  if isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))
         if tk:
             r["think"] = tk            # 这条里思考块占多少字(0.2.27 起估保留量时扣掉这一份; 保留名单不变, 思考块照样留在会话文件里)
+            if THINK_DEDUCT == "tokens":
+                r["think_t"] = est_text_tokens("\n".join(b.get("thinking") or "" for b in m["content"]
+                                                         if isinstance(b, dict) and b.get("type") == "thinking"))   # 0.2.31(分支): 思考块自己折多少 token
     if d.get("type") == "assistant" and m and not str(m.get("model") or "<").startswith("<"):
         us = m.get("usage") or {}
         total = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
@@ -613,7 +622,10 @@ def keep_estimates(recs, est, stub=None):
             e = 0.0
         elif not COUNT_THINKING and r.get("think"):
             # 0.2.27: 这条里思考块占的那一份不算(按字数比例扣): 重新读档后它们不再送进请求, 算进去会把"留下的原话"估高一成上下
-            e = e * max(0.0, 1.0 - r["think"] / max(1, r.get("chars") or 0))
+            if THINK_DEDUCT == "tokens" and r.get("think_t") is not None:
+                e = max(0.0, e - r["think_t"])           # 0.2.31(分支): 扣思考块自己的 token(英文多, 比按字数占比扣的少)
+            else:
+                e = e * max(0.0, 1.0 - r["think"] / max(1, r.get("chars") or 0))
         if stub is not None and r.get("trs") and not r.get("drop"):
             e = e * max(0.0, 1.0 - vb_stub.saved_chars(r["trs"], stub) / max(1, r.get("chars") or 0))
         out.append(e)
@@ -650,7 +662,7 @@ def estimate_recall(sess, ch):
         text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if isinstance(b, dict))
     except Exception:
         return NEW_VOL_TOKENS
-    return int(len(text) * TOKENS_PER_CHAR) + NEW_VOL_TOKENS
+    return est_tokens(text) + NEW_VOL_TOKENS
 
 
 def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=TOPIC_GAP_MIN, band=CUT_BAND,
@@ -1243,7 +1255,31 @@ def eye_idx_only(arch, k, day_gap_h=DAY_GAP_H, segs=None):
     return [e["vol"] for e in arch[:cut]], cut != want
 
 
+_CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef\u2014\u2018-\u201f\u2026]")
+_ALNUM_RE = re.compile(r"[0-9A-Za-z]")
+_ASCII_WS_RE = re.compile(r"[ \t\r\n\x0b\x0c]")
+_ASCII_RE = re.compile(r"[\x00-\x7f]")
+
+
+def est_text_tokens(text, w=None):
+    """0.2.31(分支): 按字符种类折 token(汉字/英数/ASCII 标点/空白/其他各一个权重, CJK_WEIGHTS).
+    中文多的文本(回忆块)比 字数×0.8 准得多; 英文多的(思考块、工具清单)也不会虚高."""
+    if not text:
+        return 0
+    w = w or CJK_WEIGHTS
+    n = len(text)
+    cjk = len(_CJK_RE.findall(text))
+    alnum = len(_ALNUM_RE.findall(text))
+    ascii_n = len(_ASCII_RE.findall(text))
+    ws = len(_ASCII_WS_RE.findall(text))
+    punct = max(0, ascii_n - alnum - ws)
+    other = max(0, n - cjk - ascii_n)
+    return int(cjk * w["cjk"] + alnum * w["alnum"] + punct * w["punct"] + ws * w["space"] + other * w["other"])
+
+
 def est_tokens(text):
+    if TOKEN_ESTIMATOR == "cjk":
+        return est_text_tokens(text)
     return int(len(text) * TOKENS_PER_CHAR)
 
 
@@ -3179,6 +3215,8 @@ class Run:
             counted = bool(COUNT_THINKING)
             keep = self.p.get("est_keep") or 0
             est = int(keep * share) if counted else (int(keep * share / (1.0 - share)) if share < 1 else 0)
+            if THINK_DEDUCT == "tokens" and not counted and any(r.get("think_t") is not None for r in recs):
+                est = int(sum(r.get("think_t") or 0 for r in recs))      # 0.2.31(分支): 按思考块自己折的 token
             self.p["think_share"], self.p["think_est"], self.p["think_counted"] = round(share, 4), est, counted
             if think:
                 self.log(f"留下段里思考块约占 {share * 100:.1f}%(约 {est} token); "

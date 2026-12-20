@@ -19,7 +19,9 @@ from core import OVERHEAD_MAX_TOKENS as OVERHEAD_MAX  # noqa: E402
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_health  # noqa: E402
-from vb_session import last_usage  # noqa: E402
+import vb_mailbox  # noqa: E402
+import vb_session  # noqa: E402
+from vb_session import first_usage_after_boundary, last_usage  # noqa: E402
 
 CMD_RE = re.compile(r"^\s*/volume-breath:(status|undo|doctor)\b", re.I)
 BUSY_PHASES = ("starting", "writing", "ready", "grafting")
@@ -77,12 +79,13 @@ def pop_messages(st, sid):
     return msgs
 
 
-def verify_graft(sid, st, path):
+def verify_graft(sid, st, path, usage_mode="latest"):
     """接回后第一次真请求来了: 按真用量核这回接回成没成(不往窗里敲命令量). 返回要给人看的一句(没到时候/核过了返回 None)."""
     v = st.get("verify")
     if not v or v.get("done"):
         return None
-    use = last_usage(path)          # 最后一条分界线之后还没有真请求 → None, 下回再看
+    # 最后一条分界线之后还没有真请求 → None, 下回再看. 0.2.31(分支) verify_usage="first": 取分界线之后头一次真请求(缺省 "latest" = 当时最后一次, 老样子)
+    use = first_usage_after_boundary(path) if usage_mode == "first" else last_usage(path)
     if use is None:
         return None
     verdict, why = vb_flow.graft_verdict(v.get("pre"), use, est_written=v.get("est_written") or 0, new_vol_tokens=v.get("new_vol_tokens") or 0,
@@ -112,6 +115,50 @@ def start_message(use, cfg):
             "窗空闲时才接回。")
 
 
+MAIL_LEAD = "【呼吸·补递】窗忙(或框里有草稿)时没能打进输入框的纸条，插件改成现在随这一轮带给你；照纸条做就行：\n"
+MAIL_EVENT = {"prompt": "UserPromptSubmit", "tool": "PostToolUse", "stop": "Stop"}
+
+
+def mail_spoke_fn(ev, d):
+    """给待递队列用: 对方从 t 起说过话没有. 她这一句正在提交(prompt 事件且不是呼吸自己的纸条)就算说了; 否则看会话文件尾巴(只读尾部几 MB, 钩子有超时)."""
+    path = d.get("transcript_path")
+
+    def spoke(since):
+        if ev == "prompt" and vb_session.human_text({"type": "user", "message": {"content": d.get("prompt") or ""}}) is not None:
+            return True
+        lh = vb_session.last_human(path, windows=(300_000, 4_000_000)) if path else None
+        if not lh:
+            return False
+        t = vb_session._ts({"timestamp": lh[1]})
+        return t is not None and t >= since
+    return spoke
+
+
+def take_mail(ev, d, cfg, st):
+    """钩子醒来时把待递队列里的纸条领走. 返回 (给模型的钩子输出字段 dict, 给她看的一句) 或 (None, None). 出任何错都当没有(不拦会话)."""
+    sid = d.get("session_id")
+    if not sid or not cfg.get("note_via_hook", True) or ev not in MAIL_EVENT:
+        return None, None
+    stop_mode = cfg.get("note_hook_stop") or "context"
+    if ev == "stop" and stop_mode not in ("context", "block"):
+        return None, None
+    if st.get("phase") == "grafting":
+        return None, None          # 引擎正在接回(要会话文件一动不动): 这几秒不带, 等接回完
+    box = vb_mailbox.Mailbox(sid)
+    if not box.has_pending():
+        return None, None
+    texts = box.take_for_hook(ev, mail_spoke_fn(ev, d), max_chars=int(cfg.get("note_hook_max_chars") or 6000))
+    if not texts:
+        return None, None
+    body = MAIL_LEAD + "\n\n".join(texts)
+    if ev == "stop" and stop_mode == "block":
+        kw = {"decision": "block", "reason": body}
+    else:
+        kw = {"hookSpecificOutput": {"hookEventName": MAIL_EVENT[ev], "additionalContext": body}}
+    head = texts[0].replace("\n", " ")[:30]
+    return kw, f"【呼吸·补递】{len(texts)} 张纸条窗忙时没能打进输入框，已随这一轮带进窗：{head}…"
+
+
 def sentinel(ev, d):
     sid, path, cwd = d.get("session_id"), d.get("transcript_path"), d.get("cwd")
     if not sid or not path or not eng.in_tmux():
@@ -122,7 +169,7 @@ def sentinel(ev, d):
     msgs = pop_messages(st, sid)
     ph = st.get("phase")
     if ph == "done":
-        vm = verify_graft(sid, st, path)
+        vm = verify_graft(sid, st, path, cfg.get("verify_usage") or "latest")
         if vm:
             msgs.append(vm)
     pane = os.environ.get("TMUX_PANE")
@@ -142,9 +189,24 @@ def sentinel(ev, d):
                                 "不用做什么，已开始。")
                 spawn_worker(sid, path, cwd, pane)
                 msgs.append(start_message(use, cfg))
+    extra = None
+    try:
+        extra, shown = take_mail(ev, d, cfg, st)
+        if shown:
+            msgs.append(shown)
+    except Exception as ex:      # 待递队列出岔子不能拦会话; 记一行
+        extra = None
+        try:
+            with open(os.path.join(cfgmod.data_dir(), "hook_errors.log"), "a") as f:
+                f.write(f"{time.strftime('%F %T')} mail {ev} {type(ex).__name__}: {ex}\n")
+        except OSError:
+            pass
     msgs = [m for m in msgs if m]
+    kw = dict(extra or {})
     if msgs:
-        out(systemMessage="\n".join(msgs))
+        kw["systemMessage"] = "\n".join(msgs)
+    if kw:
+        out(**kw)
 
 
 def run_command(name, sid, cwd):

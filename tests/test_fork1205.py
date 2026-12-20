@@ -92,7 +92,7 @@ class StartNoteAlwaysSent(Env):
         e = self.engine_stub(False)
         import vb_audit
         sent = []
-        self.patch(vb_audit, "Outbox", lambda say, log=None: types.SimpleNamespace(put=lambda *a, **k: None, items=[], flush=lambda: None, pending=lambda: False))
+        self.patch(vb_audit, "Outbox", lambda say, log=None, **kw: types.SimpleNamespace(put=lambda *a, **k: None, items=[], flush=lambda: None, pending=lambda: False))
         self.patch(engine, "HumanWatch", lambda path: None)
         e.run()
         self.assertLess(e.order.index("start_note"), e.order.index("start_write"))
@@ -101,7 +101,7 @@ class StartNoteAlwaysSent(Env):
         e = self.engine_stub(True)
         import vb_audit
         puts = []
-        self.patch(vb_audit, "Outbox", lambda say, log=None: types.SimpleNamespace(put=lambda text, **k: puts.append(text), items=[], flush=lambda: None, pending=lambda: False))
+        self.patch(vb_audit, "Outbox", lambda say, log=None, **kw: types.SimpleNamespace(put=lambda text, **k: puts.append(text), items=[], flush=lambda: None, pending=lambda: False))
         self.patch(engine, "HumanWatch", lambda path: None)
         self.assertEqual(e.run(), 1)
         self.assertIn("start_note", e.order)

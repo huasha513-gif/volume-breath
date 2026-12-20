@@ -49,6 +49,58 @@ def last_usage(path):
     return None
 
 
+def _usage_total(d):
+    """一条会话记录是不是主线程的真请求结果: 是就返回 送入+写出 的 token 数(跟 last_usage 同一个算法), 不是返回 None."""
+    m = d.get("message") or {}
+    if d.get("type") != "assistant" or d.get("isSidechain") or str(m.get("model") or "<").startswith("<"):
+        return None
+    us = m.get("usage") or {}
+    tot = us.get("input_tokens", 0) + us.get("cache_read_input_tokens", 0) + us.get("cache_creation_input_tokens", 0)
+    return tot + (us.get("output_tokens", 0) or 0) if tot > 0 else None
+
+
+def first_usage_after_boundary(path):
+    """0.2.31(分支): 最后一条分界线(接回)之后头一次真请求的用量(送入的 + 那一次写出来的; 算法同 last_usage); 分界线之后还没有真请求 / 没有分界线 / 读不到 → None.
+    last_usage 取的是"当时最后一次", 钩子晚到一拍(窗接回后头一轮已经读文件、跑工具了)就把窗自己干的活也算成了"接回后的用量"(2026-12-21 实测多出 1.3 万)."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    for window in (300_000, 4_000_000, 40_000_000):
+        with open(path, "rb") as f:
+            start = max(0, size - window)
+            f.seek(start)
+            data = f.read()
+        lines = data.split(b"\n")
+        if start > 0:
+            lines = lines[1:]
+        bi = None
+        for k in range(len(lines) - 1, -1, -1):
+            if b'"compact_boundary"' in lines[k]:
+                try:
+                    d = json.loads(lines[k])
+                except ValueError:
+                    continue
+                if d.get("subtype") == "compact_boundary" and not d.get("isSidechain"):
+                    bi = k
+                    break
+        if bi is not None:
+            for raw in lines[bi + 1:]:
+                if b'"usage"' not in raw or b'"assistant"' not in raw:
+                    continue
+                try:
+                    d = json.loads(raw)
+                except ValueError:
+                    continue
+                t = _usage_total(d)
+                if t is not None:
+                    return t
+            return None
+        if start == 0:
+            return None
+    return None
+
+
 def human_text(d):
     """一条会话记录如果是真人敲的话, 返回正文; 工具结果、钩子/命令/系统提醒、呼吸和核账兵递进来的纸条都返回 None."""
     if d.get("type") != "user" or d.get("isSidechain") or d.get("isMeta") or d.get("isCompactSummary"):
@@ -68,14 +120,14 @@ def human_text(d):
     return t
 
 
-def last_human(path):
+def last_human(path, windows=(300_000, 4_000_000, 40_000_000, None)):
     """0.2.10 R2: 会话文件里最后一句对方的话(human_text 认的那种) → [uuid, timestamp 原文]; 没有/读不到 → None.
-    从尾巴往前按窗口放大着找(大会话文件不整份读)."""
+    从尾巴往前按窗口放大着找(大会话文件不整份读). windows: 0.2.31 钩子里只给前两档(钩子有超时, 不能整份读几个 G), 缺省照旧."""
     try:
         size = os.path.getsize(path)
     except (OSError, TypeError):
         return None
-    for window in (300_000, 4_000_000, 40_000_000, None):
+    for window in windows:
         with open(path, "rb") as f:
             start = 0 if window is None else max(0, size - window)
             f.seek(start)

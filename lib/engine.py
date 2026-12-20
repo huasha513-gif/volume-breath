@@ -48,11 +48,12 @@ def _boot_core():
 core = _boot_core()
 import quiz as bq  # noqa: E402
 import vb_audit  # noqa: E402
+import vb_mailbox  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
 import vb_health  # noqa: E402
-from vb_session import HumanWatch, last_usage  # noqa: E402
+from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
 # 0.2.14: 只认 CC 原样那一行: 行首(可带 ⎿ 和空格) "Context limit reached · /compact or /clear to continue"(2.1.281) 或 "· 0% remaining"(2.1.332), 整行就这些
@@ -195,6 +196,10 @@ def apply_core_config(cfg):
     core.DROP_OPEN_PACK = bool(cfg.get("drop_open_pack", True))
     core.DROP_PROBE = bool(cfg.get("drop_probe", True))
     core.COUNT_THINKING = bool(cfg.get("count_thinking", False))
+    td = cfg.get("think_deduct") or "share"
+    core.THINK_DEDUCT = td if td in ("share", "tokens") else "share"                    # 0.2.31(分支): 写错了按缺省
+    te = cfg.get("token_estimator") or "flat"
+    core.TOKEN_ESTIMATOR = te if te in ("flat", "cjk") else "flat"
     core.CUT_TIERS = bool(cfg.get("cut_tiers", True))
     core.IMAGE_COUNT = cfg.get("image_count") or "fixed"
     try:
@@ -249,7 +254,8 @@ class Engine(Run):
             self.backup()
             self.plan()
             # 0.2.10: 开始纸条在起笔写卷之前就排进队(写卷一开头就失败也照发, 窗不会只收到"建账本"那句就没下文)
-            self.outbox = vb_audit.Outbox(self.say, log=self.log)
+            self.mail = vb_mailbox.Mailbox(self.sid) if self.cfg.get("note_via_hook", True) else None   # 0.2.31: 递不进输入框的纸条改走钩子(配置 note_via_hook)
+            self.outbox = vb_audit.Outbox(self.say, log=self.log, mail=self.mail, mail_ttl_s=float(self.cfg.get("note_hook_ttl_s") or 1800))
             self.hw = HumanWatch(self.path)
             self.audit_begin()
             self.send_start_note()
@@ -527,7 +533,7 @@ class Engine(Run):
                 kind = "reach_ask" if lv == "ask" else "reach%d" % lv
                 return vb_notes.render(kind, None, mins=mm, memo="写好了" if self.fork_ready else "还在写", ready=self.tool_cmd("ready"))
 
-            self.outbox.put(text, still_valid=still, on_sent=sent, on_drop=drop)
+            self.outbox.put(text, still_valid=still, on_sent=sent, on_drop=drop, silent_since=base)
             if ask:
                 self.log(f"找人: 对方回过话, 最后一句后 {mins} 分钟没再说话、还没放行, 第 {reach.asks + 1} 张\"轻轻问一句\"的纸条排队递给窗")
             else:
@@ -553,7 +559,7 @@ class Engine(Run):
             return vb_notes.render("reach2", None, mins=max(1, int((time.time() - r) // 60)), memo="写好了" if self.fork_ready else "还在写",
                                    ready=self.tool_cmd("ready"))
 
-        self.outbox.put(text, still_valid=lambda b=t2: not self.hw.spoke_since(b))
+        self.outbox.put(text, still_valid=lambda b=t2: not self.hw.spoke_since(b), silent_since=t2)
         self.log("核账兵交回比第二张找人纸条晚, 对方还是没说话: 第二张找人纸条再递一回(先说一声再放行)")
 
     def fallback_step(self, now):
@@ -741,6 +747,14 @@ class Engine(Run):
 
     def graft(self):
         self.st(phase="grafting")
+        mb = getattr(self, "mail", None)
+        if mb is not None:        # 0.2.31: 接回前还留在待递队列里的纸条(读来是接回前的话)撤下, 接回后才递的(完成/漏记/体检)不动
+            try:
+                n = mb.withdraw_stale_for_graft()
+                if n:
+                    self.log(f"开始接回: 待递队列里还有 {n} 张接回前的纸条没递出去, 撤下不再递")
+            except Exception as ex:
+                self.log(f"撤待递队列出错 {type(ex).__name__}: {ex}(不拦接回)")
         blob, info, preserved = self.prepare_graft()
         self.log(f"保留名单: {info}")
         size_before = os.path.getsize(self.path)
@@ -831,10 +845,10 @@ class Engine(Run):
                 lead += "\n"
             hl = getattr(self, "health_lead", None)
             health = hl() if hl is not None else ""      # 0.2.25: 程序自己查出不对劲的, 放在最前面点名
-            self.outbox.put(health + lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0)
+            self.outbox.put(health + lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0, stale_at_graft=False)
             gn = self.gap_count()
             if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
-                self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0)
+                self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0, stale_at_graft=False)
             t0 = time.time()
             while self.outbox.items and time.time() - t0 < 360:
                 self.outbox.flush()
@@ -924,13 +938,13 @@ class Engine(Run):
             if not self.cfg.get("health_check", True):
                 return
             v = self.result.get("verify") or {}
-            use = last_usage(self.path)
+            use = first_usage_after_boundary(self.path) if self.cfg.get("verify_usage") == "first" else last_usage(self.path)
             why = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), self.cfg.get("health_usage_over") or 0)
             if not why:
                 return
             self.log(f"体检: 接回后头一次请求的真用量 {use}, {why}")
             self.result["health_usage"] = {"real": use, "why": why}
-            self.outbox.put(vb_notes.render("health_usage", None, real=use, why=why, run_dir=self.dir), tries=40, retry_s=3.0)
+            self.outbox.put(vb_notes.render("health_usage", None, real=use, why=why, run_dir=self.dir), tries=40, retry_s=3.0, stale_at_graft=False)
             t0 = time.time()
             while self.outbox.items and time.time() - t0 < 120:
                 self.outbox.flush()

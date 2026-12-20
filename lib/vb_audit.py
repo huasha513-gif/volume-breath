@@ -316,18 +316,23 @@ def summarize(text):
 class Outbox:
     """要递进窗的纸条排队: 窗忙/框里有草稿递不进就隔 retry_s 再试, 试满 tries 次放过. 递进一张后窗要开一轮, 这几秒里 pending() 都是 True."""
 
-    def __init__(self, say=None, now=time.time, log=None):
+    def __init__(self, say=None, now=time.time, log=None, mail=None, mail_ttl_s=1800):
         self.say, self.now = say, now
         self.log = log or (lambda *_: None)
         self.items = []             # [{text, tries, at, max, retry}]
         self.hold_until = 0.0
+        self.mail = mail            # 0.2.31: vb_mailbox.Mailbox 或 None(None = 老样子, 递不进就重试到放过); 有的话: 第一回递不进输入框就把纸条放进待递队列, 钩子下次醒来带进模型那一轮
+        self.mail_ttl_s = mail_ttl_s
 
-    def put(self, text, tries=SAY_TRIES, retry_s=SAY_RETRY_S, still_valid=None, on_sent=None, on_drop=None):
-        """still_valid: 递之前再问一次前提还在不在(比如"对方没回"), 不在了就撤下不递; on_sent: 真递进窗了才回报;
-        on_drop: 撤下或试满放过时回报."""
+    def put(self, text, tries=SAY_TRIES, retry_s=SAY_RETRY_S, still_valid=None, on_sent=None, on_drop=None,
+            silent_since=None, stale_at_graft=True):
+        """still_valid: 递之前再问一次前提还在不在(比如"对方没回"), 不在了就撤下不递; on_sent: 真递进窗了才回报(进了待递队列、试满交给钩子的也算);
+        on_drop: 撤下或试满放过时回报.
+        silent_since / stale_at_graft: 只在有待递队列时用, 见 vb_mailbox.Mailbox.publish."""
         if self.say is not None:
             self.items.append({"text": text, "tries": 0, "at": 0.0, "max": tries, "retry": retry_s,
-                               "valid": still_valid, "sent": on_sent, "drop": on_drop})
+                               "valid": still_valid, "sent": on_sent, "drop": on_drop, "mid": None,
+                               "silent_since": silent_since, "stale": stale_at_graft})
 
     @staticmethod
     def _call(fn):
@@ -336,6 +341,13 @@ class Outbox:
                 fn()
             except Exception:
                 pass
+
+    def _mail_do(self, fn, *a):
+        try:
+            return fn(*a)
+        except Exception as ex:                 # 待递队列出任何岔子都不能拦呼吸: 退回老样子
+            self.log(f"待递队列出错 {type(ex).__name__}: {ex}(这张照老办法处理)")
+            return None
 
     def flush(self):
         t = self.now()
@@ -351,8 +363,25 @@ class Outbox:
                 if not still:
                     self.items.remove(o)
                     self.log(f"纸条前提已不成立, 撤下没递: {(o['text']() if callable(o['text']) else o['text'])[:40]}…")
+                    if o["mid"]:
+                        self._mail_do(self.mail.withdraw, o["mid"], "前提不成立")
                     self._call(o.get("drop"))
                     continue
+            got = self._mail_do(self.mail.claim, o["mid"], "tmux") if o["mid"] else True
+            if got is None:
+                got = True                 # 队列自己出错(不是"被别人领走"): 当没有队列, 照老办法往输入框递
+            if not got:
+                # 队里那张已经不在 pending: 钩子带走了(算递到了)、或过期/被撤了
+                where = self._mail_do(self.mail.state_of, o["mid"])
+                self.items.remove(o)
+                if where == "taken_hook":
+                    self.hold_until = max(self.hold_until, t + AFTER_SAY_S)   # 钩子带进去的, 窗要开一轮, 同样不许抢在前面接回
+                    self.log(f"纸条已由钩子带进窗了(窗忙时递的): {(o['text']() if callable(o['text']) else o['text'])[:40]}…")
+                    self._call(o.get("sent"))
+                else:
+                    self.log(f"纸条在待递队列里已是 {where}, 不再递")
+                    self._call(o.get("drop"))
+                continue
             ok, txt = False, ""
             try:
                 txt = o["text"]() if callable(o["text"]) else o["text"]
@@ -365,12 +394,23 @@ class Outbox:
                 self.log(f"递了纸条: {txt[:40]}…")
                 self._call(o.get("sent"))
                 break                      # 一张递进去窗要开一轮, 下一张等它说完
+            if o["mid"]:
+                self._mail_do(self.mail.release, o["mid"])      # 领了没打成, 放回队里让钩子还能带
+            elif self.mail is not None and txt:
+                o["mid"] = self._mail_do(self.mail.publish, txt, self.mail_ttl_s, o.get("silent_since"), o.get("stale", True))
+                if o["mid"]:
+                    self.log(f"纸条递不进输入框, 放进待递队列(下一次钩子醒来带进窗): {txt[:40]}…")
             o["tries"] += 1
             o["at"] = t + o["retry"]
             if o["tries"] >= o["max"]:
                 self.items.remove(o)
-                self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {str(txt)[:60]}")
-                self._call(o.get("drop"))
+                if o["mid"]:
+                    # 0.2.31: 试满不再"放过": 纸条留在待递队列里等钩子(到时限才作废), 引擎这边按"交出去了"算
+                    self.log(f"纸条试了 {o['max']} 次没打进输入框, 留在待递队列等钩子带进窗(时限 {int(self.mail_ttl_s)}s): {str(txt)[:60]}")
+                    self._call(o.get("sent"))
+                else:
+                    self.log(f"纸条试了 {o['max']} 次都没递进窗, 放过: {str(txt)[:60]}")
+                    self._call(o.get("drop"))
             break
 
     def pending(self):
