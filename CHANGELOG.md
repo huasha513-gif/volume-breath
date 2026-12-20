@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.35（2026-12-21，接回时按名单删；分支 46tech/v0235-rollout-1221）
+
+- 新增 `lib/vb_drop.py` + `core.Run.apply_drop`/`drop_set`：接回时按人工名单 `state/drop_list_<会话号>.json` 把保留段里的整轮记录换成**一条**存根；全删或全不删（工具调用/结果必须成对、不删保留段头尾），对不上整份不动并记岔路。
+- 回忆卷：名单上的原话写新卷时不进素材（`prepare_write` 里 `build_material` 用过滤后的 uuid；`self.uu`、原话指纹、切点照旧）。
+- `_is_human` 排除 `dropStub`；`build_stubs` 容忍存根占位；`Engine.drop_list_path` 指向 state 目录。没名单时一个字节都不变（单测 `test_no_list_is_old_behaviour`）。
+- 新工具 `tools/drop_list_make.py`（按行号范围出名单 + 过目清单）；单测 `tests/test_drop_1221.py`。
+
 ## 0.2.34（2026-12-21，五样合包；分支 46tech/v0234-rollout-1221）
 
 - **待办本理账盖日期**（`lib/vb_stamp.py`；开关 `todo_stamp`、写法 `lang`）：窗报"整理好了"时在待办本最上面盖一行，一回一次，只加一行。

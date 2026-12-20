@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.34）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.35）
 
-> **最近更新**：0.2.34 —— 五样：①**盖日期**：窗报"待办整理好了"时，程序在待办本最上面（标题之后、第一条之前）盖一行"理账·年月日 周几 时:分 呼吸那回理的（卷 N）；这一行以上是之后新记的"，一回只盖一次，只加一行别处不动（开关 `todo_stamp`，写法 `lang`）。②**月记/季记/年记**：周记之上再往上收——一个月过去满 14 天、那个月的周记都在，就收成月记；季、年同理；回忆块里被收的周记只剩一行"在月记 X 里"，引号逐字核对原卷，原卷不动（开关 `monthly_rollup`/`quarterly_rollup`/`yearly_rollup`）。③**背书考不出被周记收走的卷的题**：那些卷已经收成周记，考官原来还会从里面出题、考不出来；现在跳过。④**老事收一句**（配置 `todo_cleared_at`，缺省不收）：设了日子（如 "2026-12-21"，她清过待办的日子），回忆块里早于这个日子的归档卷、待办正本里对不上的旧事，每卷收成一行"另有 N 件老卷旧事，待办已清，不再摆（原文在原卷）"，原卷和待办本不动。⑤**接回报真用量**：接回后头一次真请求一来，屏上的核对结果第一行写"这回接回真用量 X 万（开工估 Y 万）"，并补一张【呼吸·接回用量】纸条随下一次钩子带进窗，叫窗下一句先告诉对方这个数（【呼吸·完成】纸条递出时真请求还没发生，数拿不到，所以放在核完之后补）。
+> **最近更新**：0.2.35 —— **接回时可以按一份人工名单删**：把会话里指定的几轮（连同里头的工具调用和读图）换成一行存根，从窗的脑子里真拿掉；回忆卷里也不写这几轮的原话。名单只能人工写，缺省没有名单文件就什么都不做（见下面"接回时按名单删"一节）。
+>
+> 上一版 0.2.34 —— 五样：①**盖日期**：窗报"待办整理好了"时，程序在待办本最上面（标题之后、第一条之前）盖一行"理账·年月日 周几 时:分 呼吸那回理的（卷 N）；这一行以上是之后新记的"，一回只盖一次，只加一行别处不动（开关 `todo_stamp`，写法 `lang`）。②**月记/季记/年记**：周记之上再往上收——一个月过去满 14 天、那个月的周记都在，就收成月记；季、年同理；回忆块里被收的周记只剩一行"在月记 X 里"，引号逐字核对原卷，原卷不动（开关 `monthly_rollup`/`quarterly_rollup`/`yearly_rollup`）。③**背书考不出被周记收走的卷的题**：那些卷已经收成周记，考官原来还会从里面出题、考不出来；现在跳过。④**老事收一句**（配置 `todo_cleared_at`，缺省不收）：设了日子（如 "2026-12-21"，她清过待办的日子），回忆块里早于这个日子的归档卷、待办正本里对不上的旧事，每卷收成一行"另有 N 件老卷旧事，待办已清，不再摆（原文在原卷）"，原卷和待办本不动。⑤**接回报真用量**：接回后头一次真请求一来，屏上的核对结果第一行写"这回接回真用量 X 万（开工估 Y 万）"，并补一张【呼吸·接回用量】纸条随下一次钩子带进窗，叫窗下一句先告诉对方这个数（【呼吸·完成】纸条递出时真请求还没发生，数拿不到，所以放在核完之后补）。
 >
 > 0.2.33 —— 两处小修：①接回瘦身时，原件是备份拍下之后才写进会话的大工具结果不再换存根（备份里没有它，存根指空，核对必停），原样留着；切点估量也只数备份范围内的；核存根遇到这种明说。②纸条话术：核账兵交回那张写明"只认你问了'同意吗'以后对方亲口说的同意，呼吸开始前说过的话不算，没得到同意前别说我去接线了"；15/30 分钟找人两张写明用网页语音或短信找，别用电话线拨对方本人的号。
 > 
@@ -127,6 +129,15 @@ claude plugin install volume-breath@volume-breath-local
 - 原话指纹仍按原件算：存根是会话文件里多出来的一份副本（带 `stubOf` 指回原件），卷里的 `raw_sha256` / 行号照原件；原件还在会话文件里，备份里也有。
 - 切点模式 `stub_cut_mode`：`"shrink"`（缺省）= 切点照"没存根"的估量选（跟关着时同一个切点），选定后再换存根，接回后总量真降；`"more_raw"` = 切点按换后的估量选，同样的预算往前多留原话，总量几乎不降。`est_keep` 是换后的量，日志里另记不换存根是多少（`est_keep_nostub`）。
 - 这是"动留原话的口径"，开之前先问对方；开之前先在临时会话上真 `/resume` 读一回带存根的接回。
+
+## 接回时按名单删（0.2.35，`drop_list`，没名单 = 完全不动）
+
+人工写一份名单 `<数据目录>/state/drop_list_<会话号>.json`（`{"drop": [{"uuid": …}, …], "stub_text": "〔…〕"}`；`tools/drop_list_make.py` 按你指定的行号范围出名单并打一份"行号/时刻/种类/头二十字"清单给人过目）。程序**不自己猜、不自己加**。
+- 接回改写时，名单上落在保留段里的记录（连同它们的工具调用/工具结果）整份拿掉，换成**一条**存根（user 记录，带 `dropStub`，摆在名单第一条所在的位置，追加在分界线前面）。原件还在会话文件里，只是不在链上；原话指纹、切点照原件算。
+- 全删或全不删：保留段第一条/最后一条不许删；名单上的工具调用跟工具结果必须成对都在名单里、名单外的邻居也不许连着它们；有一处对不上，整份这回不动，记一笔岔路（`detours.jsonl`）。名单上不在这回保留段里的（已处理过、或在更早被收进卷的部分）不算错，跳过。
+- 回忆卷：**名单上的不写**——写新卷时，名单上的原话不进素材（也就不进卷、不进核对用的原话库）；卷的原话指纹和切点不受影响。
+- 存根不算对方的话（`_is_human` 排除 `dropStub`）。名单用完不会自动删，下一回名单上的记录已不在保留段，自然跳过。
+- 单测 `tests/test_drop_1221.py`（合成会话）；真会话复制件的跑法见施工记录。
 
 ## 三样东西别混
 
@@ -276,7 +287,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.34):** Five things. (1) Todo-book date stamp: when the window reports the todo book tidied, one line ("tidied on YYYY-MM-DD weekday HH:MM, volume N; everything above this line was added after") is stamped at the top of the book, once per breath, nothing else touched (`todo_stamp`, `lang`). (2) Monthly / quarterly / yearly roll-ups above the weekly notes: once a month is 14 days past and all its weekly notes exist, they are folded into a monthly note (same for quarters and years); the recall block keeps one line per folded weekly note; quotes are checked verbatim against the original volumes, which stay untouched (`monthly_rollup`, `quarterly_rollup`, `yearly_rollup`). (3) The memorization quiz no longer draws questions from volumes already folded into weekly notes. (4) New config `todo_cleared_at` (default off): set it to the day the todo book was cleared, and in archived volumes older than that day, column-2 items with no hard pointer in the todo book are folded to one line per volume ("N old items, todo already cleared, not listed here; originals stay in the volume"); volumes and the todo book are untouched. (5) After a graft, the first real request's usage is reported: the on-screen check starts with "real usage after this graft: X0k (estimated at start: Y0k)", and a short note is queued through the hook so the window tells the person that number in its next sentence (the graft-done note goes out before any real request exists, so the number can only come after).
+**Recent update (0.2.35):** Graft-time drop list. If a hand-written list `state/drop_list_<session id>.json` exists, the graft replaces the listed turns (with their tool calls, tool results and images) by a single stub line, so they are really gone from the window's context; the recall volume does not write them either. The list is only ever written by a person; with no list file nothing changes at all (byte-identical to 0.2.34). All-or-nothing: tool call/result pairs must both be on the list, the first and last kept record cannot be dropped, and any mismatch leaves the whole list untouched (logged as a detour). The original session file keeps every record; they are just off the chain.
+
+**Previous update (0.2.34):** Five things. (1) Todo-book date stamp: when the window reports the todo book tidied, one line ("tidied on YYYY-MM-DD weekday HH:MM, volume N; everything above this line was added after") is stamped at the top of the book, once per breath, nothing else touched (`todo_stamp`, `lang`). (2) Monthly / quarterly / yearly roll-ups above the weekly notes: once a month is 14 days past and all its weekly notes exist, they are folded into a monthly note (same for quarters and years); the recall block keeps one line per folded weekly note; quotes are checked verbatim against the original volumes, which stay untouched (`monthly_rollup`, `quarterly_rollup`, `yearly_rollup`). (3) The memorization quiz no longer draws questions from volumes already folded into weekly notes. (4) New config `todo_cleared_at` (default off): set it to the day the todo book was cleared, and in archived volumes older than that day, column-2 items with no hard pointer in the todo book are folded to one line per volume ("N old items, todo already cleared, not listed here; originals stay in the volume"); volumes and the todo book are untouched. (5) After a graft, the first real request's usage is reported: the on-screen check starts with "real usage after this graft: X0k (estimated at start: Y0k)", and a short note is queued through the hook so the window tells the person that number in its next sentence (the graft-done note goes out before any real request exists, so the number can only come after).
 
 **Previous update (0.2.33):** Two small fixes. (1) Graft slimming no longer replaces a large tool result with a stub when the original was written to the session *after* the backup was taken (the backup does not contain it, so the stub's "original in backup" pointer would be empty and the post-graft check would stop and roll back); such records are left as they are, the cut-point estimate `stub_n_est` counts only records inside the backup, and the stub check now says so plainly. (2) Note wording: the "audit returned" note says only a consent given after the "do you agree?" question counts (anything said before the breath began does not), and not to say "I'm going to reconnect" before consent; the 15/30-minute reach-out notes say to use web voice or SMS, not to dial the person's own number over the phone line. See CHANGELOG.md.
 

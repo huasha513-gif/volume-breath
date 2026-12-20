@@ -22,6 +22,7 @@ import uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vb_imgsize  # noqa: E402
 import vb_stub  # noqa: E402
+import vb_drop  # noqa: E402
 import vb_cap  # noqa: E402
 import vb_rollup  # noqa: E402
 
@@ -219,7 +220,7 @@ def _text_of(d):
 
 
 def _is_human(d):
-    if d.get("type") != "user" or d.get("isMeta") or d.get("isCompactSummary"):
+    if d.get("type") != "user" or d.get("isMeta") or d.get("isCompactSummary") or d.get("dropStub"):
         return False
     o = d.get("origin")
     if o and o.get("kind") != "human":
@@ -3363,7 +3364,11 @@ class Run:
             raise Stop("新卷管的原话是空的")
         self.start_local = nz_local(self.sess.recs[self.uu[0]].get("ts"))
         t0 = time.time()
-        self.material, cp = build_material(self.sess, self.uu)
+        dropped = self.drop_set()
+        mat_uu = [u for u in self.uu if u not in dropped] if dropped else self.uu     # 0.2.35: 名单上的不写(原话指纹/切点仍按 self.uu 算)
+        if len(mat_uu) != len(self.uu):
+            self.log(f"名单上的不写: 新卷素材里拿掉 {len(self.uu) - len(mat_uu)} 条(drop_list)")
+        self.material, cp = build_material(self.sess, mat_uu)
         self.corpus = Corpus(cp["her"], cp["mine"], cp["other"])
         self.cp = cp
         fr, er = self.sess.recs[self.uu[0]], self.sess.recs[self.uu[-1]]
@@ -4710,6 +4715,7 @@ class Run:
         n_drop = len(ch) - pos - len(preserved)
         if n_drop:
             self.log(f"保留段里 {n_drop} 条会话开场包/用量探针不进保留名单")
+        preserved, drop_blob, drop_info = self.apply_drop(preserved, ch[pos:])
         stub_blob, stub_info = b"", None
         if self.p.get("stub"):          # 0.2.29: 接回瘦身(开关开着才有 p["stub"]): 大工具结果/工具图换成存根副本, 名单里换成副本的 uuid
             preserved, stub_blob, stub_info = self.build_stubs(preserved)
@@ -4740,14 +4746,67 @@ class Run:
             self.log(f"链外旧对话 {len(old_dlg)} 条(旧卷摘要/回退分支, 本来就不在上下文里): {[r['uuid'][:8] for r in old_dlg[:5]]}")
         pre_tokens, _ = self.sess.last_total(ch)
         blob, b_uuid, s_uuid = self.graft_lines(preserved, pos - 1, ch[-1], pre_tokens)
-        blob = stub_blob + blob          # 存根副本排在分界线和回忆块前面, 文件最后两行仍是分界线 + 回忆块
+        blob = stub_blob + drop_blob + blob          # 存根副本排在分界线和回忆块前面, 文件最后两行仍是分界线 + 回忆块
         info = {"new_records": len(new), "chain": len(ch), "preserved": len(preserved), "summarized": pos - 1,
                 "fork_only_dropped": len(extra),
                 "offchain_other": len(off), "pre_tokens": pre_tokens, "boundary": b_uuid, "summary_uuid": s_uuid,
                 "bytes": len(blob), "leaf": ch[-1]}
         if stub_info:
             info["stub"] = stub_info
+        if drop_info:
+            info["drop"] = drop_info
         return blob, info, preserved
+
+    # —— 0.2.35 接回时按名单删 ——
+    def drop_list_path(self):
+        return getattr(getattr(self, "args", None), "drop_list", None)
+
+    def drop_set(self):
+        """名单上的 uuid 集合(给写新卷挡素材用). 没有名单/读不懂 = 空."""
+        path = self.drop_list_path()
+        if not path:
+            return set()
+        spec, err = vb_drop.load_list(path)
+        if err:
+            self.log(f"名单读不了, 这回不按名单删: {err}")
+            return set()
+        return set(spec["uuids"]) if spec else set()
+
+    def apply_drop(self, preserved, chain_tail):
+        """名单上在保留段里的几条拿掉, 第一处换成一条存根. 返回 (新名单, 存根那一行的字节, 信息). 任何一处对不上 = 整份不动(记岔路)."""
+        path = self.drop_list_path()
+        if not path:
+            return preserved, b"", None
+        spec, err = vb_drop.load_list(path)
+        if err or not spec:
+            if err:
+                self.detour("drop_list", err)
+            return preserved, b"", None
+        new, info, why = vb_drop.plan(self.sess, preserved, spec)
+        if info["skipped"]:
+            self.log(f"名单上有 {len(info['skipped'])} 条不在这回的保留段里(已处理过或在更早的部分), 跳过")
+        if new is None:
+            if why:
+                self.detour("drop_list", f"名单这回没动: {why}")
+            else:
+                self.log("名单上的记录一条都不在这回的保留段里, 没东西要删")
+            return preserved, b"", None
+        n = info["n"]
+        text = spec["stub_text"] or vb_drop.DEFAULT_STUB.format(n=n)
+        tmpl = next(self.sess.recs[u] for u in reversed(self.sess.order)
+                    if self.sess.recs[u]["type"] in ("user", "assistant") and "common" in self.sess.recs[u])
+        su, line = vb_drop.stub_line(tmpl.get("common", {}), info["first"], text, n)
+        out = [su if u is None else u for u in new]
+        try:
+            est, _ = token_estimates([self.sess.recs[u] for u in chain_tail])
+            tk = {u: e for u, e in zip(chain_tail, est)}
+            saved = int(sum(tk.get(u, 0) for u in info["dropped"]) - est_tokens(text))
+        except Exception:
+            saved = None
+        info = {"records": n, "stub_uuid": su, "stub_text": text, "skipped": len(info["skipped"]), "est_tokens_saved": saved,
+                "dropped": info["dropped"]}
+        self.log(f"按名单删: 保留段里 {n} 条换成一行存根 {su[:8]}, 少约 {saved} token(估); 原件还在会话文件里, 只是不在链上")
+        return out, line.encode("utf-8"), info
 
     def build_stubs(self, preserved):
         """0.2.29: 保留名单里带大 tool_result / 工具图的记录各做一份存根副本(vb_stub.stub_record), 返回 (换好的名单, 副本那几行的字节, 统计).
@@ -4760,7 +4819,11 @@ class Run:
         prev = None
         with open(self.path, "rb") as f:
             for u in preserved:
-                r = self.sess.recs[u]
+                r = self.sess.recs.get(u)
+                if r is None:                    # 0.2.35: 名单删换上的存根占位(新记录, 不在旧会话里), 原样放过
+                    out.append(u)
+                    prev = u
+                    continue
                 new = None
                 newer = bool(bsize) and r["off"] + r["len"] > bsize     # 原件是备份之后才写进会话的: 备份里没有它, 存根里"原件在备份第 N 条"会指空, 不换存根, 原样留着
                 if r.get("trs") and r["type"] == "user" and not r.get("stub_of") and not newer:

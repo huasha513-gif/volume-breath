@@ -240,6 +240,9 @@ class Engine(Run):
     def st(self, **kw):
         return write_state(self.sid, **kw)
 
+    def drop_list_path(self):
+        return getattr(self.args, "drop_list", None) or os.path.join(state_dir(False), f"drop_list_{self.sid}.json")
+
     # —— 总流程 ——
     def run(self):
         a = self.args
@@ -801,7 +804,7 @@ class Engine(Run):
             os.close(fd)
         self.grafted = True
         size_after = os.path.getsize(self.path)
-        n_stub = (info.get("stub") or {}).get("records", 0)
+        n_stub = (info.get("stub") or {}).get("records", 0) + (1 if info.get("drop") else 0)
         self.log(f"追加{'两行' if not n_stub else f'存根副本 {n_stub} 行 + 分界线 + 回忆块共 {n_stub + 2} 行'} {n} 字节 ({size_before} → {size_after})")
         bad = self.verify_graft(info, preserved, size_after)
         if bad:
