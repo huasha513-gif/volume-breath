@@ -24,6 +24,7 @@ import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
 
 PROMPT_FILE = os.path.join(os.path.dirname(HERE), "words", "audit_prompt.md")
+ROLL_RE = re.compile(r"去重并了\s*(\d+)\s*条[｜|]\s*判不成立没加\s*(\d+)\s*条")
 HEAD_RE = re.compile(r"核账兵交回[｜|]\s*补\s*(\d+)\s*处[｜|]\s*挪完结\s*(\d+)\s*条[｜|]\s*拿不准\s*(\d+)\s*条")
 SAY_RETRY_S = 60.0
 SAY_TRIES = 3
@@ -309,7 +310,11 @@ def summarize(text):
     m = HEAD_RE.search(text[:2000])
     if m:
         a, b, z = (int(x) for x in m.groups())
-        return f"补了 {a} 处、挪完结 {b} 条、拿不准 {z} 条"
+        out = f"补了 {a} 处、挪完结 {b} 条、拿不准 {z} 条"
+        r = ROLL_RE.search(text[m.end():m.end() + 200])
+        if r:
+            out += f"、去重并了 {r.group(1)} 条、判不成立没加 {r.group(2)} 条"
+        return out
     return "兵交回了，但没按格式写数目，请自己看交回单"
 
 
