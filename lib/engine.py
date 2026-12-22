@@ -54,7 +54,8 @@ import vb_notes  # noqa: E402
 import vb_cycle  # noqa: E402
 import vb_health  # noqa: E402
 import vb_cap  # noqa: E402
-import vb_stamp  # noqa: E402
+import vb_stamp
+import vb_todomigrate  # noqa: E402
 from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -264,6 +265,7 @@ class Engine(Run):
             self.outbox.detour = self.detour
             self.hw = HumanWatch(self.path)
             self.audit_begin()
+            self.todo_automigrate()
             self.send_start_note()
             self.notify("开始", "开始呼吸了。")
             self.start_write()
@@ -437,6 +439,27 @@ class Engine(Run):
             since_iso=(self.vols.meta or {}).get("time"), outbox=self.outbox)
         self.log(f"核账兵: 待命(待办本 {books['todo']}, {'自动建的' if books['auto'] else '自己配的'}, 窗报了整理好了/兜底网才起)")
 
+    def todo_automigrate(self):
+        """0.2.38: 整理待办那一步之前, 老样子的待办本(没有"滚动单"节)自动升成滚动本; 结果写进开始纸条前面. 开关 todo_automigrate; 出错不拦呼吸."""
+        self.migrate_note = ""
+        if not self.cfg.get("todo_automigrate", True) or getattr(self.args, "dry_run", False):
+            return
+        try:
+            book = (getattr(self, "books", None) or {}).get("todo") or vb_audit.books_for(self.cfg, self.args.cwd)["todo"]
+            if not book or not os.path.isfile(os.path.expanduser(book)):
+                return
+            r = vb_todomigrate.migrate_book(book)
+            if r["status"] == "ok":
+                self.log(f"待办本升成滚动本: {r['book']} 立卡 {r['cards']} 不立卡 {r['skipped']} 备份 {r['backup']} 对照表 {r['table']}")
+                self.migrate_note = vb_notes.render("todo_migrated", None, todo=r["book"], n=r["cards"], items=r["skipped"], path=r["table"], where=r["backup"]) + "\n"
+            elif r["status"] == "failed":
+                self.log(f"待办本没迁成(原样留着): {r['book']}: {r.get('why')}")
+                self.migrate_note = vb_notes.render("todo_migrate_fail", None, todo=r["book"], why=r.get("why")) + "\n"
+            elif r["status"] == "busy":
+                self.log(f"待办本正被别的核账兵拿着, 这回不迁: {r['book']}")
+        except Exception as ex:
+            self.log(f"待办本自动升级出错 {type(ex).__name__}: {ex}(不拦呼吸)")
+
     def tool_cmd(self, sub):
         return f"python3 {os.path.join(os.path.dirname(HERE), 'bin', 'breath')} {sub} --session {self.sid}"
 
@@ -450,6 +473,7 @@ class Engine(Run):
         if self.books and self.books.get("created"):      # 先说两本放哪, 再递开始纸条(不然窗照开始纸条记完了才知道有这两本)
             self.auditor.note("todo_auto", todo=self.books["todo"], done=self.books["done"])
         text = vb_cycle.start_prefix(getattr(self, "cyc", None), self.p, audit_on=self.auditor is not None or vb_cycle.inherited(getattr(self, "cyc", None)), who=self.cfg.get("human_label") or "对方") + text
+        text = getattr(self, "migrate_note", "") + text
         self.outbox.put(text, tries=360, retry_s=5.0)
 
     def stamp_todo(self):

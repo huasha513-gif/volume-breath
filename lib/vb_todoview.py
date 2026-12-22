@@ -270,6 +270,45 @@ def snapshot(items, today):
     return {"ids": _ids(items), "at": datetime.datetime.now().strftime("%m-%d %H:%M"), "day": today.isoformat()}
 
 
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def tmux_panes():
+    """→ {窗格号: tmux 会话名(门牌)}; 没有 tmux / 读不了 = {}."""
+    import subprocess
+    try:
+        r = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(ln.split("\t", 1) for ln in r.stdout.splitlines() if "\t" in ln)
+
+
+def session_of(name, panes=None):
+    """--session 给的是门牌名(tmux 会话名)时, 换成那个窗格里最近见到的会话号. 会话号原样返回; 门牌名认不出 = None(绝不拿别的本子顶)."""
+    import json
+    if not name or UUID_RE.match(name):
+        return name
+    import engine
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+    seen = engine.seen_dir(False)
+    if os.path.isfile(os.path.join(seen, safe + ".json")) or os.path.isfile(engine.state_path(safe, create=False)):
+        return name
+    panes = tmux_panes() if panes is None else panes
+    mine = {p for p, s in panes.items() if s == name}
+    best = None
+    for f in (os.listdir(seen) if mine and os.path.isdir(seen) else []):
+        if not f.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(seen, f), encoding="utf-8") as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if d.get("pane") in mine and d.get("sid") and (best is None or float(d.get("at") or 0) > float(best.get("at") or 0)):
+            best = d
+    return best["sid"] if best else None
+
+
 def resolve_cfg(sid):
     """→ (cfg, cwd) 按该会话的 seen 记录里的 cwd 和 config 找配置."""
     import json
@@ -295,6 +334,10 @@ def resolve_cfg(sid):
 def resolve_books(sid):
     """→ (待办本路径|None, 完结本路径|None)."""
     import vb_audit
+    if sid:
+        sid = session_of(sid)
+        if sid is None:
+            return None, None
     cfg, cwd = resolve_cfg(sid)
     if cfg.get("todo_book"):
         return os.path.expanduser(cfg["todo_book"]), os.path.expanduser(cfg["todo_done"]) if cfg.get("todo_done") else None
@@ -322,6 +365,9 @@ def main(argv=None):
     ap.add_argument("--no-remind", action="store_true")
     ap.add_argument("--no-save", action="store_true", help="试验用: 不记这回出表的件数(下回不拿它当上一回)")
     ns = ap.parse_args(argv)
+    if not ns.book and ns.session and session_of(ns.session) is None:
+        print(f"认不出 --session {ns.session} 是哪个会话(不是会话号, 也没找到这个门牌名的窗)，不拿别的本子顶。用会话号或 --book 指本子。")
+        return 1
     book = ns.book or resolve_book(ns.session)
     if not book or not os.path.isfile(book):
         print("没有找到待办本，没有滚动单可排。")

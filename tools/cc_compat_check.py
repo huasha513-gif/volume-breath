@@ -151,7 +151,7 @@ class Box:
         with open(os.path.join(self.books, "done.md"), "w", encoding="utf-8") as f:
             f.write("# 完结本\n")
         cfg = {"trigger_tokens": trigger, "fallback_tokens": trigger + 60000, "force_tokens": (trigger + 6000) if self.scenario == "forced" else 0,
-               "keep_raw": 12000, "model": writer, "audit_model": HAIKU, "audit_model_id": None, "audit_effort": "low", "write_effort": "low",
+               "keep_raw": 12000, "size_by_window": False, "model": writer, "audit_model": HAIKU, "audit_model_id": None, "audit_effort": "low", "write_effort": "low",
                "quiz": False, "reach_text_s": 60, "reach_call_s": 60, "wait_reply_s": 120, "post_graft_quiet_s": 0,
                "todo_book": os.path.join(self.books, "todo.md"), "todo_done": os.path.join(self.books, "done.md"), "persona_files": [],
                "audit_timeout": 900}
