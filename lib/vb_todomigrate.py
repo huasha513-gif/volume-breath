@@ -31,6 +31,13 @@ QUOTE_RE = re.compile(r"「([^」]{2,})」|“([^”]{2,})”|\"([^\"]{6,})\"")
 WAIT_RES = (re.compile(r"等谁[：:]\s*([^｜|；;。\n]{1,30})"), re.compile(r"(?<![一-鿿])等[：:]\s*([^｜|；;。\n]{1,30})"))
 NEXT_RE = re.compile(r"(?:下一步|next)[：:]\s*([^｜|\n]{1,60})", re.I)
 TID_RE = re.compile(r"T-(\d+)")
+FUTURE_DAYS = 60      # 不带年份的日期: 取离升本那天最近、且最多晚它这么多天的那一年
+ANCHOR_LEN = 20
+NOW_RE = re.compile(r"^(?:做到哪|where we are\b)", re.I)
+RULE_LINE_RE = re.compile(r"^(?:记账)?规矩")
+KEEP_HEAD_RE = re.compile(r"做到哪|规矩|速查|铁律|须知|\b(?:rules|where we are)\b", re.I)
+DROP_HEAD_RE = re.compile(r"过程|说明|附录|\b(?:appendix|notes)\b", re.I)
+LEAD_RE = re.compile(r"^[>#\-*+\s🔴📌🧭⭐]+")
 
 
 class Refused(Exception):
@@ -42,18 +49,19 @@ def is_new_style(text):
 
 
 def find_dates(s, today, head=False):
-    """→ [(date, 'HH:MM'|'')], 只收认得准的写法, 晚于今天的不算(多半是期限)."""
+    """→ [(date, 'HH:MM'|'')], 只收认得准的写法. 不带年份的取离 today 最近且不晚于 today+60 天的那年; 晚于 today 的照实返回(期限), 由调用方分开用."""
     out = []
 
     def add(y, m, d, tm):
-        try:
-            x = datetime.date(y or today.year, int(m), int(d))
-            if y is None and x > today:
-                x = x.replace(year=x.year - 1)
-        except ValueError:
-            return
-        if x <= today and x.year >= 2000:
-            out.append((x, tm or ""))
+        xs = []
+        for yy in [y] if y else [today.year - 1, today.year, today.year + 1]:
+            try:
+                xs.append(datetime.date(yy, int(m), int(d)))
+            except ValueError:
+                pass
+        xs = [x for x in xs if x.year >= 2000 and (x - today).days <= FUTURE_DAYS]
+        if xs:
+            out.append((min(xs, key=lambda x: abs((x - today).days)), tm or ""))
 
     for g in ISO_RE.finditer(s):
         add(int(g.group(1)), g.group(2), g.group(3), g.group(4))
@@ -160,20 +168,78 @@ def card(it, today):
     w, n = next(filter(None, (r.search(whole) for r in WAIT_RES)), None), NEXT_RE.search(whole)
     wait = wait or (w.group(1) if w else "")
     nxt = nxt or (n.group(1) if n else "")
-    dates = find_dates(whole, today)
+    found = find_dates(whole, today)
+    due = min((d for d, _ in found if d > today), default=None)      # 将来的日期是期限, 不算"记过/动过的日子"
+    dates = [x for x in found if x[0] <= today]
     own = bool(dates)
     if not dates:
         for h in reversed(it["head"]):
-            dates = find_dates(h, today, head=True)
+            dates = [x for x in find_dates(h, today, head=True) if x[0] <= today]
             if dates:
                 break
     first = min(dates, key=lambda x: x[0]) if dates else (today, "")
     last = max(dates, key=lambda x: x[0]) if dates else (today, "")
     q = QUOTE_RE.search(whole)
     return {"event": _cut(event, EVENT_MAX) or "（空行）", "wait": _cut(wait, 30), "next": _cut(nxt, 60),
-            "first": first, "last": last, "dated": bool(dates), "own_date": own,
+            "first": first, "last": last, "due": due, "dated": bool(dates), "own_date": own,
             "quote": _cut(next(g for g in q.groups() if g), 60) if q else "",
             "half": it["mark"] in ("/", "-") or "🔄" in body or any(HALF_RE.search(h) for h in it["head"])}
+
+
+def keep_top(lines):
+    """老本子里窗主常读、醒来"读到附录为止"也得看到的: "做到哪/下一步"那一行、规矩速查节. 原样抄到新本子最上面(附录里照旧一字不动)."""
+    heads, fence = [], set()
+    infence = False
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith(("```", "~~~")):
+            infence = not infence
+            fence.add(i)
+        elif infence:
+            fence.add(i)
+        else:
+            m = HEAD_RE.match(ln)
+            if m:
+                heads.append((i, len(m.group(1)), re.sub(r"[（(].*?(?:[）)]|$)|#\S+", " ", m.group(2))))
+    take, path = set(), []
+    for k, (i, lvl, name) in enumerate(heads):
+        path = [x for x in path if x[0] < lvl]
+        boxed = any(BOX_HEAD_RE.search(n) for _, n in path)
+        path.append((lvl, name))
+        if boxed or BOX_HEAD_RE.search(name) or DROP_HEAD_RE.search(name) or DONE_HEAD_RE.search(name) or not KEEP_HEAD_RE.search(name):
+            continue
+        # 一级标题常是整本的大题目: 只抄到下一个标题为止, 免得把整本抄上来
+        end = next((j for j, l, _ in heads[k + 1:] if l <= lvl or lvl == 1), len(lines))
+        take.update(range(i, end))
+    boxed, first_sub = [], True
+    for i, ln in enumerate(lines):
+        m = None if i in fence else HEAD_RE.match(ln)
+        if m:
+            boxed = [x for x in boxed if x[0] < len(m.group(1))] + [(len(m.group(1)), bool(BOX_HEAD_RE.search(m.group(2))))]
+            if len(m.group(1)) > 1:
+                first_sub = False
+        if i in fence or ln[:1] in (" ", "\t") or any(b for _, b in boxed):
+            continue
+        s = LEAD_RE.sub("", ln)
+        if NOW_RE.match(s) or (first_sub and ln.startswith(">") and RULE_LINE_RE.match(s)):
+            take.add(i)
+    out, prev = [], None
+    for i in sorted(take):
+        if prev is not None and i != prev + 1:
+            out.append("")
+        out.append(lines[i])
+        prev = i
+    while out and not out[-1].strip():
+        out.pop()
+    return out
+
+
+def anchor(body, lines):
+    """原行开头 20 字(撞行就加长): 在附录里搜得到, 上面插多少行都不偏."""
+    piece = re.split(r"[|｜]", body)[0].strip() or body
+    n = ANCHOR_LEN
+    while n < len(piece) and sum(piece[:n] in ln for ln in lines) > 1:
+        n += 10
+    return piece[:n].rstrip()
 
 
 def build(text, today=None):
@@ -207,8 +273,13 @@ def build(text, today=None):
               ("### ④ 两周以上没动", lambda c: not c["half"] and (today - c["last"][0]).days >= 14)]
     gap = next((ln for ln in src if ln.startswith("#") and "呼吸核出漏记" in ln), None)
 
-    def assemble(shift):
-        out = [title, "", f"## 🔁 滚动单（{day} 自动从老本子升上来；每件没办的只占一行，固定编号，同一件不重复记）", "",
+    top_keep = keep_top(src)
+
+    def assemble():
+        out = [title, ""]
+        if top_keep:
+            out += ["> 下面到滚动单之前的几段是从老本子原样搬上来的（附录里也原样留着）；往后改这里。", ""] + top_keep + [""]
+        out += [f"## 🔁 滚动单（{day} 自动从老本子升上来；每件没办的只占一行，固定编号，同一件不重复记）", "",
                "> 出表：breath todo-view；办掉/定期限/作废：breath todo-roll mark。新的一件接着往下编号，写进下面的表里。迁卡前的原本子一字未改，在末尾【附录】。", ""]
         for head, pick in groups:
             rows = sorted((x for x in cards if pick(x[1])), key=lambda x: (x[1]["last"][0], x[1]["id"]), reverse=True)
@@ -221,10 +292,11 @@ def build(text, today=None):
                 fd, tm = c["first"]
                 first = fd.isoformat() + (f" {tm}" if tm else "")
                 extra = "" if c["dated"] else " 原本没记日期，按升本那天记 |"
-                where = f"附录第 {it['line'] + shift} 行"
+                where = f"附录里搜⟦{anchor(it['body'], src)}⟧"
+                due = f" 期限：{c['due'].isoformat()} |" if c["due"] else ""
                 hook = f"原话「{c['quote']}」（{where}）" if c["quote"] else f"原本子{where}"
                 out.append(f"| {c['id']} | {c['event']} | 头一回记：{first} | 最近动静：{c['last'][0].isoformat()} | 等：{c['wait'] or '没写'} | "
-                           f"下一步：{c['next'] or '没写'} |{extra} 出处：{where} | 钩子：{hook} |")
+                           f"下一步：{c['next'] or '没写'} |{due}{extra} 出处：{where} | 钩子：{hook} |")
             out.append("")
         out += ["### ⑤ 拿不准", "", "（眼下没有）", ""]
         if gap:
@@ -232,9 +304,8 @@ def build(text, today=None):
         out += [APPENDIX_HEAD.format(day=day), ""]
         return "\n".join(out) + "\n"
 
-    shift = assemble(0).count("\n")
-    top = assemble(shift)
-    assert top.count("\n") == shift
+    top = assemble()
+    shift = top.count("\n")
     new = top + text_n
 
     # —— 对账: 过不了就不换 ——

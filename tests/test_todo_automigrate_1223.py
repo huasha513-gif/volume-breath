@@ -4,6 +4,7 @@
 import datetime
 import json
 import os
+import re
 import sys
 import tempfile
 import types
@@ -75,6 +76,50 @@ class Build(unittest.TestCase):
     def test_existing_ids_not_reused(self):
         new, info = M.build("# t\n- 旧编号 T-0041 的事\n", TODAY)
         self.assertEqual(info["cards"][0][1]["id"], "T-0042")
+
+
+class Followup(unittest.TestCase):
+    def test_yearless_date_picks_nearest_year_within_60_days(self):
+        got = lambda s, t=TODAY: [d for d, _ in M.find_dates(s, t)]
+        self.assertEqual(got("12-24 15:00 清理勾单"), [datetime.date(2026, 12, 24)])
+        self.assertEqual(got("02-10 交"), [datetime.date(2027, 2, 10)])
+        self.assertEqual(got("03-01 记"), [datetime.date(2026, 3, 1)])
+        self.assertEqual(got("12-20 她说", datetime.date(2027, 1, 5)), [datetime.date(2026, 12, 20)])
+
+    def test_future_date_is_due_not_activity(self):
+        new, info = M.build("# t\n- 1216 22:40 她说的事, 12-24 15:00 清理\n- 只有将来 12-30 交\n", TODAY)
+        by = {c["event"][:2]: c for _, c in info["cards"]}
+        a, b = by["12"], by["只有"]
+        self.assertEqual((a["first"][0], a["last"][0], a["due"]), (datetime.date(2026, 12, 16), datetime.date(2026, 12, 16), datetime.date(2026, 12, 24)))
+        self.assertEqual((b["first"][0], b["dated"], b["due"]), (TODAY, False, datetime.date(2026, 12, 30)))
+        self.assertEqual(sorted(x["due"] for x in V.parse(new, 2026)), [datetime.date(2026, 12, 24), datetime.date(2026, 12, 30)])
+
+    def test_now_line_and_rules_stay_above_appendix(self):
+        t = ("# 本子\n> 记账规矩：当场登记\n> **做到哪/下一步（1220）**：装插件\n## A. 在途\n- 一件事\n"
+             "## E. 规矩速查（详见 memory）\n- 不报时\n### 细则\n- 细的\n## F. 旧账\n- 二件事\n# 【附录·过程】\n> 做到哪：旧的\n## 规矩\n- 旧规矩\n")
+        new, _ = M.build(t, TODAY)
+        head = new[:new.index("# 【附录·迁卡前")]
+        for want in ("> 记账规矩：当场登记", "做到哪/下一步（1220）", "## E. 规矩速查", "- 不报时", "- 细的"):
+            self.assertIn(want, head)
+        self.assertNotIn("旧的", head)
+        self.assertNotIn("旧规矩", head)
+        self.assertLess(head.index("做到哪/下一步"), head.index("滚动单（2026"))
+        self.assertTrue(new.endswith(t))
+        self.assertEqual(len(V.parse(new, 2026)), 3)
+
+    def test_now_heading_on_first_line(self):
+        new, _ = M.build("## 做到哪/下一步(呼吸前): 等她回\n\n# 本子\n- 一件事\n", TODAY)
+        self.assertLess(new.index("## 做到哪/下一步"), new.index("滚动单（2026"))
+
+    def test_source_anchor_survives_inserted_lines(self):
+        t = "# t\n- 同样开头的很长很长很长很长很长很长的事甲\n- 同样开头的很长很长很长很长很长很长的事乙\n| 事 | 状态 |\n|---|---|\n| 订牙医 | open |\n"
+        new, info = M.build(t, TODAY)
+        self.assertNotIn("附录第", new)
+        anchors = re.findall(r"出处：附录里搜⟦(.*?)⟧", new)
+        self.assertEqual(len(anchors), len(info["cards"]))
+        src = t.split("\n")
+        for a in anchors:
+            self.assertEqual(sum(a in ln for ln in src), 1, a)
 
 
 class File(unittest.TestCase):
