@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""命令行入口(会话外用): breath status|undo|doctor|config|todo-done|ready|wallwatch|run --session SID ...  (会话内用 /volume-breath:* 斜杠命令)"""
+"""命令行入口(会话外用): breath status|undo|doctor|config|todo-done|todo-view|todo-roll|ready|wallwatch|run --session SID ...  (会话内用 /volume-breath:* 斜杠命令)"""
 import os
 import sys
 
@@ -23,6 +23,20 @@ def main():
         import config
         sys.argv = ["config"] + sys.argv[2:]
         return config.main()
+    if cmd == "todo-view":
+        import vb_todoview
+        argv = sys.argv[2:]
+        if "--session" not in argv and "--book" not in argv:
+            sid = os.environ.get("CLAUDE_SESSION_ID") or latest_sid()
+            argv += ["--session", sid or ""]
+        return vb_todoview.main(argv)
+    if cmd == "todo-roll":
+        import vb_todoroll
+        argv = sys.argv[2:]
+        if "--session" not in argv and "--book" not in argv:
+            sid = os.environ.get("CLAUDE_SESSION_ID") or latest_sid()
+            argv += ["--session", sid or ""]
+        return vb_todoroll.main(argv)
     if cmd == "wallwatch":
         import engine
         return engine.main(sys.argv[1:])

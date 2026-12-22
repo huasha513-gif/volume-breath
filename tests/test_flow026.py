@@ -72,7 +72,7 @@ class Numbers(unittest.TestCase):
 
 class StartNote(unittest.TestCase):
     def render(self, kind):
-        return vb_notes.render(kind, None, head_local="2026-11-29 10:00", head_text="某句话", report="breath todo-done --session s", ready="breath ready --session s")
+        return vb_notes.render(kind, None, head_local="2026-11-29 10:00", head_text="某句话", report="breath todo-done --session s", ready="breath ready --session s", view="breath todo-view --session s")
 
     def test_start_audit_has_every_step_of_the_home_text(self):
         t = self.render("start_audit")

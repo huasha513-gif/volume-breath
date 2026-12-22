@@ -442,7 +442,7 @@ class Engine(Run):
 
     def send_start_note(self):
         """开始纸条: 到线就往窗里递(窗忙就等它空, 每 5 秒试一回); 配了/建了待办本的另递一张告诉它两本放哪."""
-        kw = dict(head_local=self.p["head_local"], head_text=self.p["head_text"], ready=self.tool_cmd("ready"))
+        kw = dict(head_local=self.p["head_local"], head_text=self.p["head_text"], ready=self.tool_cmd("ready"), view=self.tool_cmd("todo-view"))
         if self.auditor is not None:
             text = vb_notes.render("start_audit", None, report=self.tool_cmd("todo-done"), **kw)
         else:
@@ -709,7 +709,7 @@ class Engine(Run):
         return vb_notes.render(
             kind, None, vol=self.new_vol, chars=self.fork["chars"], active=f"{len(bi['vols'])} 卷（卷 {'、'.join(map(str, bi['vols']))}）",
             archived=(f"、归档 {len(bi['archived'])} 卷（卷 {'、'.join(map(str, bi['archived']))}）" if bi["archived"] else ""),
-            block_chars=len(self.block), old=self.old_note(), head_text=self.p["head_text"], **kw)
+            block_chars=len(self.block), old=self.old_note(), head_text=self.p["head_text"], view=self.tool_cmd("todo-view"), **kw)
 
     def wait_and_graft(self):
         self.outbox.put(self.graft_text("graft_soon", gap=self.gap_note(False)), tries=60, retry_s=5.0)
