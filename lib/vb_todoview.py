@@ -195,6 +195,41 @@ def row_md(it):
     return f"| {it['id'] or '?'} | {_cell(date_cell(it))} | {_cell(it['event'])} | {_cell(note_cell(it))} | {_cell(hook)} |"
 
 
+def narrow_item(it, event_max=28, sub_max=70):
+    """窄样式(给终端看): 头一行 编号｜日期(不带年)｜事件(截短); 备注和钩子挪到下一行缩进."""
+    def cut(s, n):
+        s = _cell(s)
+        return s if len(s) <= n else s[:n].rstrip() + "…"
+    d = it["first"]
+    when = f"{_md(d)} {wday(d)}" + (f" {it['time']}" if it["time"] else "") if d else (it["first_raw"] or "没记日期")
+    out = [f"{it['id'] or '?'}｜{when}｜{cut(it['event'], event_max)}"]
+    if note_cell(it):
+        out.append(f"    备注：{cut(note_cell(it), sub_max)}")
+    out.append(f"    钩子：{cut(it['hook'] or '（这件还没记钩子）', sub_max)}")
+    return "\n".join(out)
+
+
+def table_lines(rows, style):
+    if style == "narrow":
+        return [narrow_item(it) for it in rows]
+    return ["| 编号 | 日期 | 事件 | 备注 | 钩子 |", "|---|---|---|---|---|"] + [row_md(it) for it in rows]
+
+
+def render_new(text, today=None, prev=None, style="table"):
+    """只列上回出表以后新加的行(跟上一回记下的编号比). 没有滚动单 → 空串."""
+    today = today or datetime.date.today()
+    items = parse(text, today.year)
+    if not items:
+        return ""
+    if not prev or not isinstance(prev.get("ids"), list):
+        return "还没出过表，没法只列新增的；先不带 --new 跑一回整表。\n"
+    old = set(prev["ids"])
+    rows = sorted((it for it in items if it["id"] and it["id"] not in old), key=sort_key, reverse=True)
+    if not rows:
+        return f"上回出表（{prev.get('at', '')}）以后没有新加的行。\n"
+    return "\n".join([f"【待办表·新增】上回出表（{prev.get('at', '')}）以后新加 {len(rows)} 件："] + table_lines(rows, style)) + "\n"
+
+
 def sort_key(it):
     d = it["first"] or datetime.date.min
     t = it["time"].replace("x", "9") if it["time"] else "00:00"
@@ -239,7 +274,7 @@ def compare_line(items, prev):
     return f"跟上一回出表（{prev.get('at', '')}）比：清掉 {len(old - now)} 件、新加 {len(now - old)} 件。"
 
 
-def render(text, today=None, extra_tail="", prev=None):
+def render(text, today=None, extra_tail="", prev=None, style="table"):
     """给她看的表只摆 做到一半 + ①近一周 + ②近两周逾期; ③和拿不准只留一句件数(本子里照样全在)."""
     today = today or datetime.date.today()
     items = parse(text, today.year)
@@ -249,7 +284,8 @@ def render(text, today=None, extra_tail="", prev=None):
     short = {"half": "做到一半", "1": "①近一周", "2": "②近两周逾期", "3": "③三周以上", "unsure": "拿不准"}
     out = [f"【待办表·今天 {today.isoformat()} {wday(today)}】做到一半 {len(g['half'])} 件｜①近一周 {len(g['1'])} 件｜②近两周逾期 {len(g['2'])} 件｜"
            f"③三周以上 {len(g['3'])} 件（不摆）｜拿不准 {len(g['unsure'])} 件（不摆）。{compare_line(items, prev)}",
-           "一件一行，最新的在上；列：编号｜日期（头一回记）｜事件｜备注｜钩子（凭它能翻回原话）"]
+           "一件一行，最新的在上；列：编号｜日期（头一回记）｜事件｜备注｜钩子（凭它能翻回原话）" if style != "narrow"
+           else "窄样式，最新的在上；头一行：编号｜日期（头一回记）｜事件，下面缩进是备注和钩子"]
     for k in ("half", "1", "2"):
         rows = g[k]
         out.append("")
@@ -257,9 +293,7 @@ def render(text, today=None, extra_tail="", prev=None):
         if not rows:
             out.append("（没有）")
             continue
-        out.append("| 编号 | 日期 | 事件 | 备注 | 钩子 |")
-        out.append("|---|---|---|---|---|")
-        out.extend(row_md(it) for it in rows)
+        out.extend(table_lines(rows, style))
     out.append("")
     out.append(f"③三周以上还有 {len(g['3'])} 件（不摆，月底一起过）" + (f"；拿不准是否同一件还有 {len(g['unsure'])} 件（不摆，在待办本里）" if g["unsure"] else ""))
     out.append(f"共 {len(items)} 件（{'、'.join(f'{short[k]} {len(g[k])}' for k, _ in BLOCKS)}）")
@@ -331,6 +365,16 @@ def resolve_cfg(sid):
             os.environ.pop("VOLUME_BREATH_CONFIG", None)
 
 
+def view_style(sid):
+    """配置 todo_view_style; 读不到 = table."""
+    try:
+        sid = session_of(sid) if sid else sid
+        cfg, _ = resolve_cfg(sid)
+        return cfg.get("todo_view_style") or "table"
+    except Exception:
+        return "table"
+
+
 def resolve_books(sid):
     """→ (待办本路径|None, 完结本路径|None)."""
     import vb_audit
@@ -364,6 +408,9 @@ def main(argv=None):
     ap.add_argument("--today", default=None, help="试验用: 假装今天是 YYYY-MM-DD")
     ap.add_argument("--no-remind", action="store_true")
     ap.add_argument("--no-save", action="store_true", help="试验用: 不记这回出表的件数(下回不拿它当上一回)")
+    ap.add_argument("--new", action="store_true", help="只列上回出表以后新加的行")
+    ap.add_argument("--narrow", action="store_true", help="窄样式(终端里不折行): 事件截短, 备注和钩子换行缩进")
+    ap.add_argument("--wide", action="store_true", help="表格样式(配置了 narrow 时用)")
     ns = ap.parse_args(argv)
     if not ns.book and ns.session and session_of(ns.session) is None:
         print(f"认不出 --session {ns.session} 是哪个会话(不是会话号, 也没找到这个门牌名的窗)，不拿别的本子顶。用会话号或 --book 指本子。")
@@ -389,7 +436,10 @@ def main(argv=None):
         prev = st.get("last_view")
     except Exception:
         pass
-    out = render(text, today, tail, prev)
+    style = "narrow" if ns.narrow else "table" if ns.wide else view_style(ns.session)
+    out = render_new(text, today, prev, style) if ns.new else render(text, today, tail, prev, style)
+    if ns.new and not prev:
+        ns.no_save = True
     if out and st is not None and not ns.no_save:
         try:
             st["last_view"] = snapshot(parse(text, today.year), today)

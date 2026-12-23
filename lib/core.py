@@ -4083,9 +4083,13 @@ class Run:
     def todo_gap_write(self):
         """接回落盘以后: 把核出来对不上的那几件原样追加进待办正本那一节(原位改写, 不换文件; 别处一个字不动). 出错只记日志."""
         gaps = getattr(self, "todo_gaps", None)
+        self.gap_rows = []
         if not gaps or getattr(self.args, "dry_run", False):
             return
         try:
+            gaps = self.todo_gap_to_table(gaps)     # 0.2.39: 确定的直接进滚动单表格, 剩下拿不准的走下面老路
+            if not gaps:
+                return
             now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
             add = []
             for g in gaps:
@@ -4115,8 +4119,49 @@ class Run:
         except Exception as ex:
             self.log(f"补进待办正本出错 {type(ex).__name__}: {ex}(没补进的清单在 result.json 的 todo_gaps)")
 
+    def todo_gap_to_table(self, gaps):
+        """0.2.39: 待办本有滚动单(md 文件) → 确定要补的直接插进表格; 返回还要走漏记那一处的. 开关 gap_to_table; 出错 = 一条不进表."""
+        if not getattr(self.args, "gap_to_table", True) or self.todo_is_ref() or not self.todo_book:
+            return gaps
+        try:
+            import vb_gaprow as G
+            sure = [g for g in gaps if G.certain(g, ITEM_DONE_RE, ITEM_OPEN_RE, todo_keys)]
+            if not sure:
+                return gaps
+            today = datetime.date.today()
+            done = self.read_book(self.todo_done, "补表") if self.todo_done else ""
+            with open(self.todo_book, "r+", encoding="utf-8") as f:
+                old = f.read()
+                new, added = G.insert(old, done, sure, today)
+                if not added:
+                    return gaps
+                try:
+                    G.remember_before(self.todo_book, old, today)
+                except Exception as ex:
+                    self.log(f"上一回出表的件数没记成 {type(ex).__name__}: {ex}(不拦呼吸)")
+                f.seek(0)
+                f.write(new)
+                f.truncate()
+            self.gap_rows = added
+            self.log(f"待办表补进 {len(added)} 行: {'、'.join(t for t, _ in added)}(拿不准 {len(gaps) - len(sure)} 件走漏记那一处)")
+            self.result["todo_gap_rows"] = [list(x) for x in added]
+            return [g for g in gaps if g not in sure]
+        except Exception as ex:
+            self.log(f"漏记补进待办表出错 {type(ex).__name__}: {ex}(照老路记)")
+            return gaps
+
+    def gap_rows_note(self):
+        """"表已更新"那一段(没补行 = 空串)."""
+        rows = getattr(self, "gap_rows", None)
+        if not rows:
+            return ""
+        import vb_gaprow as G
+        return (f"表已更新，新补了这几行（只指这几行给对方，不整张重贴；看新增：{G.view_new_cmd(self.todo_book)}）：\n"
+                + G.rows_lines(rows) + "\n")
+
     def gap_count(self):
-        return len(getattr(self, "todo_gaps", None) or [])
+        """还要窗自己归位的漏记件数(已经进表的不算)."""
+        return max(0, len(getattr(self, "todo_gaps", None) or []) - len(getattr(self, "gap_rows", None) or []))
 
     def gap_where(self):
         """0.2.19: 漏记单独那张纸条里"记在哪": 有中间文件就是它(醒来亲手归), 没有就是待办正本那一节."""
@@ -4124,13 +4169,16 @@ class Run:
         return gp if gp else f"待办正本{self.gap_title()}那一节"
 
     def gap_note(self, done):
-        n = len(getattr(self, "todo_gaps", None) or [])
+        n = self.gap_count() if done else len(getattr(self, "todo_gaps", None) or [])
+        head = self.gap_rows_note() if done else ""
         if not n:
-            return ""
+            return head
+        if head:
+            head += "另有拿不准的："
         gp = self.gap_pending_path()
         if gp:
-            return f"这回核出 {n} 条，" + ("放在 " if done else "接回时放进 ") + f"{gp}，醒来亲手归。"
-        return (f"这回核出 {n} 条没在待办上，" + ("已补进" if done else "接回时补进") + f"待办正本{self.gap_title()}那一节，醒来归位。")
+            return head + f"这回核出 {n} 条，" + ("放在 " if done else "接回时放进 ") + f"{gp}，醒来亲手归。"
+        return head + (f"这回核出 {n} 条没在待办上，" + ("已补进" if done else "接回时补进") + f"待办正本{self.gap_title()}那一节，醒来归位。")
 
     def closed2_ctx(self):
         """拼块时对②用的账: 正本(含处置行)和完结本分开读; 读不到就没有凭据, 一件都不拿."""

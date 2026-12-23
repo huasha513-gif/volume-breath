@@ -916,6 +916,10 @@ class Engine(Run):
             dl = getattr(self, "detour_lead", None)
             health = (dl() if dl is not None else "") + health      # 0.2.32: 岔路账: 这回走过不是正路的路就先说一段      # 0.2.25: 程序自己查出不对劲的, 放在最前面点名
             self.outbox.put(health + lead + vnote + self.graft_text("done", gap=""), tries=120, retry_s=3.0, stale_at_graft=False)
+            rows_note = getattr(self, "gap_rows_note", None)
+            rn = rows_note().rstrip("\n") if rows_note is not None else ""
+            if rn:   # 0.2.39: 进了表的单独一张, 一行一句
+                self.outbox.put("【系统·呼吸核出漏记】" + rn.replace("对方", self.cfg.get("human_label") or "对方"), tries=60, retry_s=3.0, stale_at_graft=False)
             gn = self.gap_count()
             if gn:   # 0.2.19: 漏记单独一张(照 27B 门), 不塞进【呼吸·完成】
                 self.outbox.put(vb_notes.render("gap", None, n=gn, where=self.gap_where()), tries=60, retry_s=3.0, stale_at_graft=False)

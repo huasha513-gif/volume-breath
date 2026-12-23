@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.38）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.39）
 
-> **最近更新**：0.2.38 —— **老待办本自动升成滚动本**：不用手工换。呼吸开工、整理待办之前，插件认出还没有"滚动单"的待办本就自己升：原本整份备份（同目录 `.bak_<日期>`），一条一张卡摆进滚动单，原文一字不改整段接到末尾【附录】，出一张对照表说清每一条去了哪；对不上账就不换，并在纸条里告诉你原因。事件和钩子照抄原行，不编；原本没记日期的标明。"做到哪/下一步"那一行和规矩速查节会抄到新本子最上面；不带年份的日期按离当天最近（最多晚 60 天）的年份认，将来的记成期限。开关 `todo_automigrate`（缺省开）。另修 `todo-view --session` 给门牌名时排错本子。
+> **最近更新**：0.2.39 —— ①接回时核出的漏记，确定没办完的**直接补进滚动单表格**，纸条只说新补了哪几行（拿不准的照旧记进漏记那一处）；②`breath todo-view --new` 只列上回出表以后新加的行；③终端窄样式 `--narrow`。表格能不能左右滑着看，取决于你用什么页面看：网页聊天页一般可以，终端里会折行，在终端看的人可用窄样式（`todo_view_style: "narrow"`）。
+>
+> 上一版 0.2.38 —— **老待办本自动升成滚动本**：不用手工换。呼吸开工、整理待办之前，插件认出还没有"滚动单"的待办本就自己升：原本整份备份（同目录 `.bak_<日期>`），一条一张卡摆进滚动单，原文一字不改整段接到末尾【附录】，出一张对照表说清每一条去了哪；对不上账就不换，并在纸条里告诉你原因。事件和钩子照抄原行，不编；原本没记日期的标明。"做到哪/下一步"那一行和规矩速查节会抄到新本子最上面；不带年份的日期按离当天最近（最多晚 60 天）的年份认，将来的记成期限。开关 `todo_automigrate`（缺省开）。另修 `todo-view --session` 给门牌名时排错本子。
 >
 > 上一版 0.2.37 —— **待办滚动表**：新命令 `breath todo-view` 把待办本里"滚动单"排成一张表，一件一行，最新的在上，列是 编号｜日期（头一回记，年-月-日 周几 时:分）｜事件（一句话说清是什么事、为什么做）｜备注（等谁、卡在哪）｜钩子（她的原话片段+时刻，或卷号段号，凭它能翻回原话）。给对方看的表只摆**做到一半、①近一周（标起止日期）、②近两周逾期（第 8–14 天没办完）**，**③三周以上（第 15 天起）只留一句件数**；表头写各块件数，并跟上一回出表比（清掉几件、新加几件）。每回呼吸前、接回后都先出这张表：呼吸前的纸条先叫窗拿这一程对话自己把①②一件件过、说过做完的当场挪完结本，再报"整理好了"并把表原样贴给对方；接回后窗自己看表、一句话说各块件数、照表带对方往下走。**滚法由程序管**（`breath todo-roll`）：周三、周六表末尾提醒窗跟对方核②，每回处理 5 件（办掉／定期限／作废）；**处理满 5 件，程序每回从③里挑最老的 5 件滚进②**，②一圈一圈转；新状态"挂着·等谁"（`mark --how hold --who X`，等的人回了 `--how unhold`），挑件和自动滚都跳过它；每月月底提醒窗把③整块过一遍，每件要么提到①②、要么作废（挪进完结本，写"她 某日 作废"），要有说法。没有滚动单的窗不排、不提醒。
 >
@@ -108,6 +110,8 @@ claude plugin install volume-breath@volume-breath-local
 | `open_items_pointer` | true | 0.2.32：回忆块里归档卷②没办完的事，在待办正本里对得硬的换成"→ 正本「原行开头…」"指针（程序生成；原卷、待办本不动）；对得软的原样留着、记岔路账。false = 不换 |
 | `weekly_rollup` / `weekly_words` | true / null | 0.2.32：老归档卷（整卷原文已不在眼前、满 3 天）按周收成周记（一回一段、整周满 3 天才收，写完记 sha 进 `weekly_index.jsonl`，下回开工校验），回忆块里只剩一行指到周记；被动过的周记不用、记岔路账。`weekly_words` = 写周记的说明书，null = 插件自带 `words/weekly_words.md`。false = 不收 |
 | `todo_automigrate` | true | 0.2.38：呼吸开工时把还没有"滚动单"的待办本自动升成滚动本（先备份、原文进附录、出对照表，对不上账不换）；false = 不动本子 |
+| `gap_to_table` | true | 0.2.39：接回时核出的漏记，确定没办完的直接补进滚动单表格；false = 全记进漏记那一处 |
+| `todo_view_style` | "table" | 0.2.39：`breath todo-view` 的样子。"narrow" = 窄样式（事件截短、备注和钩子换行缩进），给没有网页、只在终端看的人；命令行 `--narrow` / `--wide` 临时切 |
 | `todo_stamp` / `lang` | true / "zh" | 0.2.34：窗报待办整理好了时，在待办本最上面盖一行理账日期（一回一次）；`lang` 管那一行的写法（zh 中文星期 / en 英文） |
 | `monthly_rollup` / `quarterly_rollup` / `yearly_rollup` | true | 0.2.34：周记之上收月记 / 季记 / 年记；没有周记时自然不触发 |
 | `todo_cleared_at` | null | 0.2.34：待办被清过的日子（如 "2026-12-21"）；设了就把回忆块里早于这个日子的归档卷、待办正本里对不上的旧事每卷收成一行 |
@@ -248,7 +252,7 @@ VOLUME_BREATH_BOOK_KEY=backend  claude
 `undo`、`doctor`、`status` 这三条**只给人手敲**：命令文件里写了 `disable-model-invocation: true`，窗里的模型不能自己去调它们，兜底说明是"这个命令要你自己在输入框里敲，模型替你调看不到结果"（2.1.332 上见过模型接回成功后自己调了一次接回命令，没经过钩子，看到的是兜底说明，反过来告诉人"接回没成功"）。
 - `/volume-breath:doctor`：体检（只读）
 
-命令行（会话外或窗里让模型跑）：`bin/breath status|undo|doctor|config|todo-done|ready|wallwatch|run`（`breath` 指 `<插件目录>/bin/breath`，不在 PATH 上，纸条里给的是完整命令）；`todo-done` 报"整理好了"，`ready` 放行接回，`wallwatch` 撞墙兜底（见上，一般交给定时任务跑），`run --session SID --path 会话文件 --cwd 目录 --pane %N` 是钩子到线时起一程呼吸用的入口，平时不用手敲。
+命令行（会话外或窗里让模型跑）：`bin/breath status|undo|doctor|config|todo-done|todo-view|todo-roll|ready|wallwatch|run`（`breath` 指 `<插件目录>/bin/breath`，不在 PATH 上，纸条里给的是完整命令）；`todo-done` 报"整理好了"，`ready` 放行接回，`wallwatch` 撞墙兜底（见上，一般交给定时任务跑），`run --session SID --path 会话文件 --cwd 目录 --pane %N` 是钩子到线时起一程呼吸用的入口，平时不用手敲。
 
 ## 体检（doctor，只读）
 
@@ -294,7 +298,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.38):** Old to-do books upgrade themselves. Before the tidy-up step of a breath, a book with no rolling list (a heading containing "滚动单") is converted automatically: the whole original is backed up next to it (`.bak_<date>`), each item becomes one card in the rolling list, the original text is kept word for word in an appendix at the end, and a cross-reference table records where every item went. If the counts do not reconcile, or no items can be recognised, the book is not touched and the start note says why. Event text and hooks are copied from the original lines; items with no date are marked as such. The "where we are / next step" line and rules sections are also copied to the top of the new book; dates without a year resolve to the nearest year (at most 60 days ahead), and future dates are recorded as due dates. Recognised: bullet and numbered lists, checkboxes, table rows; struck-through or ticked items and done/rules/appendix sections get no card. Switch: `todo_automigrate` (default on). Also fixed: `todo-view --session <tmux session name>` could show another book.
+**Recent update (0.2.39):** items found missing at graft time are added straight into the rolling to-do table when clearly still open, and the note lists just the new rows (unsure ones still go to the gap list; `gap_to_table`). `breath todo-view --new` lists rows added since the last view. Whether the table can be scrolled sideways depends on where you read it (web chat pages usually can); in a terminal it wraps, so use the narrow layout: `--narrow` or `todo_view_style: "narrow"`.
+
+**Previous update (0.2.38):** Old to-do books upgrade themselves. Before the tidy-up step of a breath, a book with no rolling list (a heading containing "滚动单") is converted automatically: the whole original is backed up next to it (`.bak_<date>`), each item becomes one card in the rolling list, the original text is kept word for word in an appendix at the end, and a cross-reference table records where every item went. If the counts do not reconcile, or no items can be recognised, the book is not touched and the start note says why. Event text and hooks are copied from the original lines; items with no date are marked as such. The "where we are / next step" line and rules sections are also copied to the top of the new book; dates without a year resolve to the nearest year (at most 60 days ahead), and future dates are recorded as due dates. Recognised: bullet and numbered lists, checkboxes, table rows; struck-through or ticked items and done/rules/appendix sections get no card. Switch: `todo_automigrate` (default on). Also fixed: `todo-view --session <tmux session name>` could show another book.
 
 **Previous update (0.2.37):** Rolling to-do table. New command `breath todo-view` lays the book's "滚动单" (rolling list) out as one table, one item per row, newest on top: id | date (first noted, yyyy-mm-dd weekday hh:mm) | event (one plain sentence: what and why) | note (waiting on whom, where it is stuck) | hook (a fragment of the person's own words + time, or volume/segment numbers, enough to find the original). The table shown to the other person has only **in-progress, (1) last week (with its date range) and (2) overdue 8–14 days**; **(3) three weeks and older (day 15 on) is a single count line**; the header gives each block's count and compares with the previous table (cleared N, added M). The table is produced before each breath and after each graft: the start note first tells the window to go through (1) and (2) itself from this stretch of conversation and move what was said to be done into the done book, then report "tidy done" and paste the table verbatim; after the graft the window reads the table itself, says the block counts in one sentence and walks the other person through it. **The rolling is done by the program** (`breath todo-roll`): on Wednesday and Saturday the table ends with a reminder to go through (2) with the person, 5 items per round (done / set a deadline / void); **once 5 are handled, the program rolls the 5 oldest items of (3) into (2)** (once a day), so (2) keeps turning; a new state "on hold, waiting for X" (`mark --how hold --who X`, `--how unhold` when they reply) is skipped by picking and by the automatic roll; in the last three days of a month the table asks to go through all of (3): each item is either lifted to (1)/(2) or voided (moved to the done book as "voided by her on <date>"), always with a reason. Windows without a rolling list get no table and no reminders. See CHANGELOG.md.
 

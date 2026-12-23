@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.39（2026-12-23，核出的漏记直接进表、只指新增行、终端窄样式；分支 46tech/v0239-1223）
+
+- 接回时程序核出"账上没有"的事，**确定**没办完的直接插进滚动单表格（新编号，只插新行，原有行一个字不动）：原行明说还没办/在等、没有办完或作废的说法、不是归档卷里翻出来的。其余拿不准的照旧记进漏记那一处（`gap_pending.md` 或待办本【呼吸核出漏记】节）。没有滚动单的本子、todos.md 条目引用式正本照旧。开关 `gap_to_table`（缺省 true）。
+- 纸条改成"表已更新，新补了这几行：T-xxxx…（一行一句）"；核账兵交回/没跑成、回忆写好那几张不再叫窗把整张表重贴，只指新补的行。
+- `breath todo-view --new`：只列上回出表以后新加的行。
+- `breath todo-view --narrow`（或配置 `todo_view_style: "narrow"`）：窄样式，事件截短、备注和钩子换行缩进，终端里不乱折；缺省仍是表格。
+- 单测 `tests/test_gaprow_0239.py`。
+
+**English — 0.2.38 + 0.2.39:** (0.2.38) old-style to-do books are upgraded to the rolling list automatically before a breath (backup, original text kept in an appendix, mapping table); `todo-view --session` accepts a tmux session name. (0.2.39) items the program finds missing at graft time are added to the rolling table directly when clearly still open (unsure ones still go to the gap list; `gap_to_table`); notes point at the new rows only instead of asking for the whole table again; `todo-view --new`; a narrow layout for terminals (`--narrow` / `todo_view_style`); plus a small fix to `tools/cc_compat_check.py`.
+
 ## 0.2.38（2026-12-23，老待办本自动升成滚动本；分支 46tech/todo-automigrate-1223）
 
 - 呼吸开工、整理待办那一步之前，程序自己认出老样子的待办本（没有标题含"滚动单"的一节）并自动升上去（`lib/vb_todomigrate.py`）：原本整份备份到同目录 `<本子名>.bak_<年月日>`；生成滚动卡（编号｜事件｜头一回记 年-月-日 时:分｜最近动静｜等谁｜下一步｜出处｜钩子，分 做到一半／一周内／一到两周／两周以上／拿不准）；原文一字不改整段接在末尾【附录】；写对照表 `<本子名>.对照表_<年月日>.md`（每一条去了哪、不立卡的理由、没当成条目的正文行）。开始纸条最前面告诉窗主。
