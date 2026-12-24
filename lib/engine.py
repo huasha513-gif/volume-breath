@@ -229,9 +229,35 @@ def apply_core_config(cfg):
 
 # ───────────────────────── 引擎 ─────────────────────────
 class Engine(Run):
+    def door_key(self):
+        """0.2.42: 这个窗的"门牌": 换了新会话号, 开场包的实测值还能接着用. 配了 book_key 用它; 没配用 tmux 会话名+项目目录."""
+        k = os.environ.get("VOLUME_BREATH_BOOK_KEY") or (getattr(self, "cfg", None) or {}).get("book_key")
+        if not k and getattr(self, "pane", None):
+            try:
+                name = (tmux("display-message", "-p", "-t", self.pane, "#{session_name}").stdout or "").strip()
+            except Exception:
+                name = ""
+            k = f"{name}@{os.path.basename(os.path.dirname(os.path.abspath(self.path)))}" if name else ""
+        return f"door_{re.sub(r'[^A-Za-z0-9_.@-]', '_', str(k))[-150:]}" if k else None
+
     def overhead_hint(self):
+        """本会话上一回接回校出的固定量; 没校过返回 None(开场包按 pack_floor 保底)."""
         v = read_calib(self.sid).get("overhead")
-        return v if isinstance(v, (int, float)) else None
+        if not isinstance(v, (int, float)):
+            return None
+        if getattr(self, "dir", None):
+            self.log(f"开场包以外的固定量 {int(v)}: 按本会话上一回接回的真用量")
+        return v
+
+    def pack_floor(self):
+        """0.2.42: 本会话没校过时开场包的保底: 同一门牌上一回实测的开场包总量; 门牌也没有 = 缺省保底."""
+        door = self.door_key()
+        v = read_calib(door).get("pack_total") if door else None
+        measured = isinstance(v, (int, float))
+        floor = int(v) if measured else super().pack_floor()
+        if getattr(self, "dir", None) and not isinstance(read_calib(self.sid).get("overhead"), (int, float)):
+            self.log(f"开场包: 本会话还没有实测, 至少按 {floor} 算(" + (f"门牌 {door} 上一回接回的实测" if measured else "门牌也没有记录, 缺省保底") + ")")
+        return floor
 
     def __init__(self, args, cfg, pane):
         super().__init__(args)
@@ -952,7 +978,7 @@ class Engine(Run):
         # 0.2.27: 核用量、校固定量用的"估的总量"按接回这一刻算: 回忆块用真要接回去的这一块(归档、瘦身之后的), 不用开工时照窗里旧块估的那个数
         verify = {"pre": info["pre_tokens"], "est_graft": self.est_graft_now(grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
                   "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False,
-                  "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
+                  "door": self.door_key(), "pack_est": self.p.get("pack_est"), "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
         self.grafted_info = info
         self.result.update(graft=info, ok=True, verify=verify)
         self.save()

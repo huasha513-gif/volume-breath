@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.42（2026-12-24，开场包不再低估；回忆块超顶自动再收一档；分支 46tech/v0242-openpack-blockcap-1224）
+
+- **开场包估算**：接回后会新贴系统提示、工具说明这一包，挂的工具多时远比估的大（实测一个窗估 6.1 万、实际约 9.9 万，接回后直接超了目标上限）。现在：本会话没有实测时，拿**同一个门牌**（`book_key`；没配就用 tmux 会话名+项目目录）上一回接回实测的开场包总量当保底，换了新会话号也接得上；门牌也没有记录时，开场包合起来至少按 `open_pack_floor`（缺省 90000，小窗口按窗口 9% 封顶；0 = 老样子）。开局在 run.log 写明用的是哪一个。工具少的环境第一回会多估一些（少留一点原话），接回一次后按实测走。
+- **回忆块超顶自动再收一档**：超过 `block_cap_tokens` 时，从最老的、还摆着①④⑤原文的归档卷起，降成"只留没办完的②和目录"；还超再收下一卷（同一夜的卷一起降）。原卷一个字不改，只是不摆在眼前。能收的都收了还超，才记岔路账请本人看。`block_cap_demote: false` 退回老样子。
+- 单测 `tests/test_openpack_blockcap_1224.py`。
+
+**English:** (1) The "opening pack" (system prompt, tool descriptions) re-added after a graft was badly under-estimated on setups with many tools. Without a measurement for this session the plugin now uses the last real measurement of the same window name (`book_key`, or tmux session + project directory), and otherwise assumes at least `open_pack_floor` tokens (90000, capped at 9% of the window; 0 = old behaviour). (2) When the recall block is over `block_cap_tokens`, the oldest archived volumes that still show their rules/quotes/numbers are folded to "open items + table of contents", one step at a time; original volume files are never changed. `block_cap_demote: false` turns this off.
+
 ## 0.2.41（2026-12-24，认不得新模型自动换程序；过了兜底线也先找一次人；没成可通知；分支 46tech/v0241-claude-bin-1224）
 
 - **写卷程序**：新模型常要更新的 Claude Code，旧程序直调会回 "does not support this model"，以前三回全败、呼吸停在半路。现在：配置写了 `claude_bin`（或环境变量 `VOLUME_BREATH_CLAUDE`）就用它；没写就在本机（PATH 和 `claude_search` 里的几处）找版本最高的，开局记进 run.log；写卷时真碰到这个报错，换下一个更新的程序（不占重试次数）；都认不了就照"写卷被拦换 `writer_fallback_model`"那套降级。新文件 `lib/vb_claude.py`。

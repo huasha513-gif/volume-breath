@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.41）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.42）
 
-> **最近更新**：0.2.41 —— ①新模型要更新的 Claude Code 才认时，写卷程序会自己找本机最新的、不认就换下一个，都不认才换备用模型；`doctor` 能查认不认。②呼吸补跑时已经过了兜底线，也先叫窗找对方一次、等几分钟再兜底。③可选 `fail_cmd`：呼吸没成时通知你（缺省不开）。
+> **最近更新**：0.2.42 —— ①接回后的"开场包"不再低估：认同一门牌上一回的实测，没有记录按 9 万保底。②回忆块超顶时自动把最老的归档卷再收一档（只留没办完的和目录，原卷不动），不再只报"请本人看"。
+>
+> 上一版 0.2.41 —— ①新模型要更新的 Claude Code 才认时，写卷程序会自己找本机最新的、不认就换下一个，都不认才换备用模型；`doctor` 能查认不认。②呼吸补跑时已经过了兜底线，也先叫窗找对方一次、等几分钟再兜底。③可选 `fail_cmd`：呼吸没成时通知你（缺省不开）。
 >
 > 上一版 0.2.40 —— 回忆块可选加一节〔挂在心里的〕（`keep_in_mind_path`，缺省不开）：指向一个 jsonl 小账，一条一行、最多 8 条，身子安全类的永远摆，只读不写。
 >
@@ -132,6 +134,8 @@ claude plugin install volume-breath@volume-breath-local
 | `todo_book` / `todo_done` | null | 可选的待办文件。不配：`audit` 开着（缺省）就自动建两本（见下面"呼吸前派兵查漏"），待办核对从第二回呼吸起用自动建的那本；`audit: false` 且没配就跳过待办核对 |
 | `book_key` | null | 可选的本子名：自动建的两本放 `<数据目录>/books/<book_key>/`；不设 = 照旧按项目目录。环境变量 `VOLUME_BREATH_BOOK_KEY` 优先。见下面"同一个目录开好几个会话" |
 | `model` / `write_effort` / `index_effort` | 会话模型 / high / medium | 写卷用的模型和力度 |
+| `open_pack_floor` | 90000 | 没有实测记录时开场包至少按这么多算（小窗口按窗口 9%）；0 = 不保底 |
+| `block_cap_demote` | true | 回忆块超顶时自动把最老的归档卷再收一档 |
 | `claude_bin` | 本机版本最高的 claude | 写卷调的可执行文件；写了就用它（0.2.41 起没写会自己找最新的） |
 | `claude_search` | 几处常见安装位置 | 除 PATH 外还到哪里找 claude（通配路径列表） |
 | `fallback_reach_wait_s` | 300 | 一上来就过了兜底线且还没找过人：先叫窗找对方，等这么久再兜底；0 = 不等 |
@@ -308,7 +312,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.41):** The volume writer picks a Claude Code binary that knows your model (newest found, or your `claude_bin`), switching to a newer one on "does not support this model" before falling back to another model; `doctor` checks this. A breath that starts already past the fallback line now asks the window to reach you once and waits a few minutes first. Optional `fail_cmd` notifies you when a breath stops half-way.
+**Recent update (0.2.42):** The opening pack re-added after a graft is no longer under-estimated (last real measurement for the same window name, else a 90k floor capped at 9% of the window). When the recall block is over its cap, the oldest archived volumes are folded one step further instead of only asking you to look.
+
+**0.2.41:** The volume writer picks a Claude Code binary that knows your model (newest found, or your `claude_bin`), switching to a newer one on "does not support this model" before falling back to another model; `doctor` checks this. A breath that starts already past the fallback line now asks the window to reach you once and waits a few minutes first. Optional `fail_cmd` notifies you when a breath stops half-way.
 
 **0.2.40:** optional `keep_in_mind_path` (off by default) adds a short "on my mind" section to the recall block, read from a jsonl ledger (one line each, up to 8, safety items always shown, read-only).
 

@@ -16,6 +16,7 @@ sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import engine as eng  # noqa: E402
 from core import OVERHEAD_MAX_TOKENS as OVERHEAD_MAX  # noqa: E402
+PACK_TOTAL_MAX = 150000     # 门牌实测开场包的上限(防一回异常数)
 import vb_audit  # noqa: E402
 import vb_flow  # noqa: E402
 import vb_health  # noqa: E402
@@ -93,7 +94,11 @@ def verify_graft(sid, st, path, usage_mode="latest", mail=True):
     if v.get("est_graft") and "overhead_used" in v:
         # 0.2.15: 真用量 - (接回后估量 - 当时算进去的固定量) = 这个窗实际的固定量, 下回呼吸照它估(估量没记就不校)
         real = int(use) - (int(v["est_graft"]) - int(v.get("overhead_used") or 0))
-        eng.write_calib(sid, overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
+        measured = dict(overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
+        eng.write_calib(sid, **measured)
+        if v.get("door") and v.get("pack_est") is not None:     # 0.2.42: 门牌记开场包实测总量(真用量 - 留下的原话和回忆块), 下一个会话号拿它保底
+            total = int(use) - (int(v["est_graft"]) - int(v["pack_est"]))
+            eng.write_calib(v["door"], pack_total=max(0, min(total, PACK_TOTAL_MAX)), real_post=int(use), calibrated_at=time.time())
     eng.write_state(sid, verify={**v, "done": True, "post": use, "verdict": verdict, "why": why})
     fat = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), v.get("usage_over") or 0)   # 0.2.25 体检: 屏上也说一声
     line = real_usage_line(use, v.get("est_graft"))

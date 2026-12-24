@@ -673,7 +673,7 @@ def estimate_recall(sess, ch):
 
 
 def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=TOPIC_GAP_MIN, band=CUT_BAND,
-             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None, overhead=None, backup_size=None):
+             day_band=DAY_BAND, floor_uuid=None, graft_cap=None, recall_est=None, pack_est=None, overhead=None, backup_size=None, pack_floor=None):
     """分卷版选切点: 日界 > 换话题处 > 对方一句完整话的开头(离目标最近) > 老兜底. 都只认人完整的一句当保留段开头(绝不劈开一句话).
     0.2.10: 上限按"接回后总量"算: graft_cap(接回后目标上限; 没配 = 回忆块+开场包+GRAFT_OVER_DEFAULT×keep_raw)
     减回忆块估量、减开场包估量, 才是留下的原话最多多少(allowed); 每一档都不许超它.
@@ -711,6 +711,8 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
     pack_t = int(pack_est) if pack_est is not None else estimate_pack(recs, est)
     oh_t = SYS_OVERHEAD_TOKENS if overhead is None else max(0, int(overhead))
     pack_t += oh_t       # 0.2.15: 开场包那一项把系统提示/工具说明也算进去
+    if overhead is None and pack_floor and pack_t < int(pack_floor):      # 0.2.42: 从没按真用量校过的窗, 开场包这一项至少按保底算
+        oh_t, pack_t = oh_t + int(pack_floor) - pack_t, int(pack_floor)
     if graft_cap:
         cap, cap_src = int(graft_cap), "配置 graft_cap"
         allowed = cap - rec_t - pack_t
@@ -3156,6 +3158,13 @@ class Run:
         """0.2.15: 上一回接回按真用量校出的"开场包以外漏估的固定量"; 没有返回 None(用默认)."""
         return None
 
+    def pack_floor(self):
+        """0.2.42: 没校过的窗, "开场包+系统提示"至少按多少算; 小窗口按窗口 9% 封顶."""
+        a = self.args
+        floor = int(getattr(a, "open_pack_floor", 0) or 0)
+        window = int(getattr(a, "window_tokens", None) or int(getattr(a, "trigger_tokens", 0) or 0) / 0.88)
+        return min(floor, int(window * 0.09)) if window else floor
+
     def plan(self):
         t0 = time.time()
         self.sess = Session(self.path)
@@ -3163,7 +3172,7 @@ class Run:
         p = plan_cut(self.sess, a.keep_raw, a.head_uuid, a.day_gap_h, a.topic_gap_min, tuple(a.cut_band),
                      tuple(a.day_band),
                      graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"),
-                     overhead=self.overhead_hint(), backup_size=self.result.get("backup_size") if self.result.get("backup") else None)
+                     overhead=self.overhead_hint(), pack_floor=self.pack_floor(), backup_size=self.result.get("backup_size") if self.result.get("backup") else None)
         self.est_written = p["est_written"]
         base = (p["model_in_file"] or "").split("[")[0]
         model = self.args.model or self.model_arg
@@ -4679,11 +4688,14 @@ class Run:
         use_ptr = bool(getattr(self.args, "open_items_pointer", False)) and bool(ctx["main"])
         cleared_at = str(getattr(self.args, "todo_cleared_at", None) or "")[:10]
         pfilter = (lambda k, e: self.pointer_filter(k, ctx["main"], ptr_stats, bool(cleared_at) and (e.get("end_local") or e.get("start_local") or "9")[:10] < cleared_at)) if use_ptr else (lambda k, e: k)   # noqa: E731
-        digests = [render_digest(e, apply_superseded(pfilter(self.closed2_filter(e, self.vols.read(e["keep_file"], self.files), ctx), e), sup_of(e["vol"])),
-                                 self.vols.read(e["idx_file"], self.files), self.vols.dir, idx_only=e["vol"] in idx_only,
-                                 toc=(e["vol"] not in no_toc) or bool(old_lines),
-                                 toc_lines=(old_lines if e["vol"] in no_toc else 0), path_short=path_short and i > 0)
-                   for i, e in enumerate(arch)]
+        keeps = [apply_superseded(pfilter(self.closed2_filter(e, self.vols.read(e["keep_file"], self.files), ctx), e), sup_of(e["vol"])) for e in arch]
+        idxs = [self.vols.read(e["idx_file"], self.files) for e in arch]
+
+        def render(only):
+            return [render_digest(e, keep, idx, self.vols.dir, idx_only=e["vol"] in only, toc=(e["vol"] not in no_toc) or bool(old_lines),
+                                  toc_lines=(old_lines if e["vol"] in no_toc else 0), path_short=path_short and i > 0)
+                    for i, (e, keep, idx) in enumerate(zip(arch, keeps, idxs))]
+        digests = render(idx_only)
         if self.closed2_rows:
             self.log(f"回忆块里归档卷②拿掉已办/作废的 {len(self.closed2_rows)} 件(原卷一字没改, 接回落盘后记进 closed2.jsonl)")
         r = self.recents[-1] if self.recents else None
@@ -4697,16 +4709,35 @@ class Run:
             self.detour("挂心账读不了", why, need=True)
         if use_ptr and ptr_stats["kept"]:
             self.detour("指针对得软", f"归档卷②里 {ptr_stats['kept']} 件在待办正本里对得软或找不到, 原样留着没换(换成指针 {ptr_stats['swapped']} 件)")
-        self.block = build_block(self.first_line(), self.landmarks_text, digests, texts,
-                                 self.vols.dir, self.path, recent=recent, n_idx_only=len(idx_only), toc_dropped_vols=no_toc,
-                                 toc_old_lines=old_lines, path_short=path_short, always=always, weekly=weekly_texts or None, keep_in_mind=mind)
+        def build():
+            return build_block(self.first_line(), self.landmarks_text, digests, texts,
+                               self.vols.dir, self.path, recent=recent, n_idx_only=len(idx_only), toc_dropped_vols=no_toc,
+                               toc_old_lines=old_lines, path_short=path_short, always=always, weekly=weekly_texts or None, keep_in_mind=mind)
+        self.block = build()
+        # 0.2.42: 超顶就从最老的、还带①④⑤的归档卷起, 一档一档降成"只留没办完的②和目录"(同一夜的卷同进退); 原卷一字不改
+        cap = getattr(self.args, "block_cap_tokens", None)
+        demoted = []
+        if cap and getattr(self.args, "block_cap_demote", True):
+            for keep_k in range(k - 1, -1, -1):
+                if est_tokens(self.block) <= int(cap):
+                    break
+                more, _ = eye_idx_only(arch, keep_k, self.args.day_gap_h, self.night_segs())
+                new = [v for v in more if v not in idx_only]
+                if not new:
+                    continue
+                demoted += new
+                idx_only = idx_only + new
+                digests = render(idx_only)
+                self.block = build()
+                self.log(f"回忆块超顶 {cap}: 归档卷 {new} 再收一档(只留没办完的②和目录, 原卷一字没改), 现在约 {est_tokens(self.block)} token")
         self.block_info = {"vols": [e["vol"] for e in act], "archived": [e["vol"] for e in arch], "chars": len(self.block),
                            "idx_only": idx_only, **({"toc_dropped": no_toc} if no_toc else {}), **({"toc_old_lines": old_lines} if old_lines else {}), **({"path_short": True} if path_short else {}), "idx_line_moved": moved, "closed2": len(self.closed2_rows), "superseded": len(sups), "recent": bool(r),
                            "body_chars": sum(e["body_chars"] for e in act), "digest_chars": sum(len(d) for d in digests),
                            "landmark_chars": len(self.landmarks_text or ""), "est_tokens": est_tokens(self.block)}
-        cap = getattr(self.args, "block_cap_tokens", None)
+        if demoted:
+            self.block_info["cap_demoted"] = demoted
         if cap and self.block_info["est_tokens"] > int(cap):
-            self.detour("块超顶", f"回忆块约 {self.block_info['est_tokens']} token, 超过顶 {cap}; 已收的都收了(指针/周记), 不再自动砍, 请本人看", need=True)
+            self.detour("块超顶", f"回忆块约 {self.block_info['est_tokens']} token, 超过顶 {cap}; 能收的都收了(指针/周记/归档卷降档{demoted or ''}), 不再自动砍, 请本人看", need=True)
         if use_ptr or collapsed or always:
             self.block_info.update(pointer_swapped=ptr_stats["swapped"], old_cleared=ptr_stats.get("old_cleared", 0), weekly_vols=sorted(collapsed), always=bool(always))
         with open(os.path.join(self.dir, "block.txt"), "w", encoding="utf-8") as f:
