@@ -17,7 +17,13 @@ DEFAULTS = {
     "model": None,                   # 写卷用的模型; None=用会话文件里最近一次的模型
     "write_effort": "high",
     "index_effort": "medium",
-    "claude_bin": None,              # claude 可执行文件; None=钩子里取启动本会话的那个(CLAUDE_CODE_EXECPATH), 再不行 PATH 里找
+    "claude_bin": None,              # claude 可执行文件; 写了就用它; None=开局在本机找版本最高的(见 claude_search)
+    "claude_search": ["~/.claude/local/claude", "~/.local/bin/claude", "~/.local/share/claude/versions/*",
+                      "~/.local/opt/cc/*/node_modules/.bin/claude", "~/.npm-global/bin/claude", "~/.nvm/versions/node/*/bin/claude"],   # 0.2.41: claude_bin 没指定时, 除 PATH 外还到这些地方找, 取版本最高的; 可以换成自己的
+    "fallback_reach_wait_s": 300,    # 0.2.41: 一上来就过了兜底线、还一次没找过人: 先递纸条叫窗去找, 等这么多秒再走兜底; 0 = 不等(老样子)
+    "fallback_hard_tokens": None,    # 0.2.41: 用量到这儿就不等了直接兜底; None = 兜底线到窗口顶之间的三成处(force_tokens 配得比兜底线高时取两者里低的)
+    "fail_cmd": None,                # 0.2.41: 呼吸没成时跑的命令(列表; "{text}" 一句话, "{why}" 缘由, "{label}" 会话称呼), 用来通知人; None = 不跑(缺省)
+    "fail_cmd_gap_s": 3600,          # 0.2.41: 同一个会话这么多秒里只跑一次 fail_cmd(没成会自动重试, 免得连着吵)
     "words": None,                   # 摘要词文件; None=插件自带 words/summary_words.md
     "persona_files": ["<config>/CLAUDE.md", "<cwd>/CLAUDE.md"],   # 写卷时带上的人设/规矩文件(只读); 一个都没有也能写
     "persona_max_chars": 40000,      # 0.2.13: 原来 6000 会把人设截掉(写出来不像本人); 放大到一般不截, 真超了才截
@@ -106,6 +112,7 @@ DEFAULTS = {
     "note_hook_ttl_s": 1800,         # 0.2.31: 待递队列里的纸条最多等多少秒, 过了就作废(移进 expired/, 不删)
     "detour_report": True,           # 0.2.32: 岔路账: 程序每走一回不是正路的路记一行到 <卷册>/detours.jsonl, 接回时有就在【呼吸·完成】前面递一段【呼吸·岔路】; 一次都没有不递; False = 不递(照样记账)
     "always_note_path": "~/.claude/volume-breath/always/note.md",        # 0.2.32: 小本子(md 文件): 文件在就把它原文一字不碰摆在回忆块最前面(超 1500 字不摆、记岔路账); 文件不存在 = 静默不摆(不报错、不记账); None 或 "" = 关; 缺省指 ~/.claude/volume-breath/always/note.md
+    "keep_in_mind_path": None,       # 挂在心里的事: jsonl 小账的路径; 配了就在回忆块靠前(小本子后面)摆一节〔挂在心里的〕, 最多 8 条一条一行(身子安全的永远摆), 只读不写; 缺省空 = 不加
     "open_items_pointer": True,     # 0.2.32: True = 回忆块里归档卷②没办完的事, 在待办正本里对得硬的换成"→ 正本「原行开头…」"指针(程序生成; 原卷、待办本不动); False = 不换 〔0.2.32 起缺省 True〕
     "todo_cleared_at": None,         # 0.2.34: 她清过待办的日子("2026-12-21"); 设了就把回忆块里"早于这个日子的归档卷、②里在待办正本对不上硬指针"的件, 每卷收成一行"另有 N 件老卷旧事，待办已清，不再摆"(原卷不动); None = 不收
     "weekly_rollup": True,          # 0.2.32: True = 老归档卷(整卷原文已不在眼前、满 3 天)按周收成周记, 回忆块里只剩一行指到周记; False = 不收 〔0.2.32 起缺省 True〕

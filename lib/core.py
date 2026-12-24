@@ -20,10 +20,12 @@ import unicodedata
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vb_claude  # noqa: E402
 import vb_imgsize  # noqa: E402
 import vb_stub  # noqa: E402
 import vb_drop  # noqa: E402
 import vb_cap  # noqa: E402
+import vb_keepin  # noqa: E402
 import vb_rollup  # noqa: E402
 
 BIN = os.path.dirname(os.path.abspath(__file__))
@@ -1130,12 +1132,14 @@ def toc_note(vols, vol_dir):
             f"眼前不摆；要翻去读原卷。〕")
 
 
-def build_block(first_line, landmarks, digests, vol_texts, vol_dir, session_path, recent=None, n_idx_only=0, toc_dropped_vols=(), toc_old_lines=0, path_short=False, always=None, weekly=None):
+def build_block(first_line, landmarks, digests, vol_texts, vol_dir, session_path, recent=None, n_idx_only=0, toc_dropped_vols=(), toc_old_lines=0, path_short=False, always=None, weekly=None, keep_in_mind=None):
     """接回去的整份回忆块. 第一行固定是置顶总册那句(含"办完的在另一本"); 情感地标挂在最前面;
     归档卷只留①②④⑤和目录; 现役卷文件原文一字不动排在后面."""
     parts = ([first_line, ""] if first_line else []) + [CC_HEAD, "", "Summary:"]
     if always:
         parts += [vb_cap.ALWAYS_HEAD, always.rstrip("\n"), ""]
+    if keep_in_mind:
+        parts += [vb_keepin.HEAD, keep_in_mind, ""]
     if recent:
         parts += [recent.strip(), ""]
     if landmarks and landmarks.strip():
@@ -3434,7 +3438,7 @@ class Run:
             self.result["calls"] = self.calls
             self.save()
 
-    def switch_writer(self, tag):
+    def switch_writer(self, tag, why="被 API 拦"):
         """写回忆被 API 拦下(常见于 Fable 系写干活多的会话)时, 这一程往后改用 writer_fallback_model 写, 不再隔两分钟拿同一个模型再撞; 换过返回 True."""
         fb = getattr(self.args, "writer_fallback_model", None)
         if not fb:
@@ -3443,26 +3447,46 @@ class Run:
             fb += "[1m]"
         if self.model.split("[")[0] == fb.split("[")[0]:
             return False
-        self.log(f"{tag} 被拦: 写卷模型 {self.model} 换成 {fb} 接着写(这一程往后都用它)")
+        self.log(f"{tag} {why}: 写卷模型 {self.model} 换成 {fb} 接着写(这一程往后都用它)")
         self.result["writer_fallback"] = {"from": self.model, "to": fb, "at": tag}
-        self.detour("兜底接线", f"{tag} 被 API 拦, 写卷模型 {self.model} 换成 {fb}")
+        self.detour("兜底接线", f"{tag} {why}, 写卷模型 {self.model} 换成 {fb}")
         self.model = fb
         return True
 
+    def switch_binary(self, tag, error):
+        """这个 claude 程序认不了这个模型: 换本机下一个更新的(整程都用它); 换成了返回 True."""
+        cur = self.args.claude_bin
+        tried = self.__dict__.setdefault("_bins_tried", [])
+        tried.append(cur)
+        nxt = vb_claude.newer_than(cur, tried, getattr(self.args, "claude_search", None), error)
+        if not nxt:
+            return False
+        self.log(f"{tag}: {cur} 认不了模型 {self.model}, 换成 {nxt} 接着写")
+        self.detour("换程序", f"{tag} 报不认模型, 写卷程序 {cur} 换成 {nxt}")
+        self.args.claude_bin = nxt
+        return True
+
     def call(self, tag, user, system=None, effort=None):
-        """直调 + 对方的重试规矩: 被拦(或出错)就隔 --retry-wait 秒再试, 最多再试 --write-retries 次; 三回都不行抛 Blocked."""
-        recs = []
-        for k in range(self.args.write_retries + 1):
-            rec = self.runner(self, f"{tag}_a{k + 1}", user, system=system, effort=effort)
+        """直调 + 对方的重试规矩: 被拦(或出错)就隔 --retry-wait 秒再试, 最多再试 --write-retries 次; 三回都不行抛 Blocked.
+        程序认不了模型的那几回不算次数: 先换更新的程序; 没有更新的就照"被拦"那样换备用模型。"""
+        recs, k, n = [], 0, 0
+        while k <= self.args.write_retries:
+            n += 1
+            rec = self.runner(self, f"{tag}_a{n}", user, system=system, effort=effort)
             self.calls.append({x: rec.get(x) for x in rec if x != "text"})
             recs.append(rec)
             if rec["ok"]:
                 return rec["text"]
+            unsupported = bool(vb_claude.UNSUPPORTED_RE.search(str(rec.get("error") or "")))
+            if unsupported and (self.switch_binary(tag, str(rec.get("error"))) or self.switch_writer(tag, why="本机程序都认不了")):
+                continue
             if k < self.args.write_retries:
                 if rec["blocked"] and self.switch_writer(tag):
+                    k += 1
                     continue
                 self.log(f"{tag} 第 {k + 1} 回{'被拦' if rec['blocked'] else '出错'}, 隔 {self.args.retry_wait:.0f}s 再试")
                 time.sleep(self.args.retry_wait)
+            k += 1
         nb = sum(1 for r in recs if r["blocked"])
         cats = sorted({str(r["category"]) for r in recs if r["blocked"]})
         raise Blocked(f"{tag} {len(recs)} 回都没成(被 API 拦 {nb} 回{' ' + '/'.join(cats) if cats else ''}, 出错 {len(recs) - nb} 回)")
@@ -4668,11 +4692,14 @@ class Run:
         always, why = vb_cap.always_note(getattr(self.args, "always_note_path", None))
         if why:
             self.detour("小本子超长" if "超过" in why else "小本子超长", why, need=True)
+        mind, why = vb_keepin.section(getattr(self.args, "keep_in_mind_path", None))
+        if why:
+            self.detour("挂心账读不了", why, need=True)
         if use_ptr and ptr_stats["kept"]:
             self.detour("指针对得软", f"归档卷②里 {ptr_stats['kept']} 件在待办正本里对得软或找不到, 原样留着没换(换成指针 {ptr_stats['swapped']} 件)")
         self.block = build_block(self.first_line(), self.landmarks_text, digests, texts,
                                  self.vols.dir, self.path, recent=recent, n_idx_only=len(idx_only), toc_dropped_vols=no_toc,
-                                 toc_old_lines=old_lines, path_short=path_short, always=always, weekly=weekly_texts or None)
+                                 toc_old_lines=old_lines, path_short=path_short, always=always, weekly=weekly_texts or None, keep_in_mind=mind)
         self.block_info = {"vols": [e["vol"] for e in act], "archived": [e["vol"] for e in arch], "chars": len(self.block),
                            "idx_only": idx_only, **({"toc_dropped": no_toc} if no_toc else {}), **({"toc_old_lines": old_lines} if old_lines else {}), **({"path_short": True} if path_short else {}), "idx_line_moved": moved, "closed2": len(self.closed2_rows), "superseded": len(sups), "recent": bool(r),
                            "body_chars": sum(e["body_chars"] for e in act), "digest_chars": sum(len(d) for d in digests),

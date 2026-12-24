@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.41（2026-12-24，认不得新模型自动换程序；过了兜底线也先找一次人；没成可通知；分支 46tech/v0241-claude-bin-1224）
+
+- **写卷程序**：新模型常要更新的 Claude Code，旧程序直调会回 "does not support this model"，以前三回全败、呼吸停在半路。现在：配置写了 `claude_bin`（或环境变量 `VOLUME_BREATH_CLAUDE`）就用它；没写就在本机（PATH 和 `claude_search` 里的几处）找版本最高的，开局记进 run.log；写卷时真碰到这个报错，换下一个更新的程序（不占重试次数）；都认不了就照"写卷被拦换 `writer_fallback_model`"那套降级。新文件 `lib/vb_claude.py`。
+- `/volume-breath:doctor` 多一项"写卷程序认不认你的模型"（真调一次，花一点点额度；环境变量 `VOLUME_BREATH_NO_PROBE=1` 跳过）。
+- **过兜底线先找一次人**：补跑或重起时用量常常一上来就过了兜底线，以前直接递"她没回就捋全放行"，15/30 分钟那两张找人纸条就跳过了。现在只要这一程一次还没找过、对方也没说过话，先递一张纸条叫窗去找，等 `fallback_reach_wait_s`（缺省 300 秒）再递兜底；这段时间强制线让到硬顶。用量离硬顶太近（`fallback_hard_tokens`，缺省 = 兜底线到窗口顶的三成处；`force_tokens` 配得比兜底线高时取低的那个）就直接兜底。对方回了话就不递兜底纸条。0 = 老样子。
+- **没成可通知**：新增 `fail_cmd`（缺省不开）：呼吸停在半路时跑这条命令，`{text}` / `{why}` / `{label}` 会换成实际内容；同一会话 `fail_cmd_gap_s`（缺省 3600 秒）内只跑一次，没成自动重试时不会连着吵。
+- 单测 `tests/test_claude_bin_reach_1224.py`。
+
+**English:** (1) The volume writer now picks the Claude Code binary itself: `claude_bin` / `VOLUME_BREATH_CLAUDE` if set, otherwise the newest version found on PATH and in `claude_search`; on "does not support this model" it moves to the next newer binary (not counted as a retry), then falls back to `writer_fallback_model`. `doctor` checks that the writer binary accepts your model (one tiny real call; `VOLUME_BREATH_NO_PROBE=1` skips it). (2) If usage is already past the fallback line and nobody has been contacted yet, the window is first asked to reach the other party and given `fallback_reach_wait_s` (300s) before the fallback note; close to the hard ceiling (`fallback_hard_tokens`) it does not wait. (3) New optional `fail_cmd` (off by default) runs when a breath stops half-way, at most once per `fail_cmd_gap_s` per session.
+
+## 0.2.40（2026-12-24，回忆块可选加一节〔挂在心里的〕）
+
+- 新配置 `keep_in_mind_path`（缺省空 = 不加，跟以前一样）：指向一个 jsonl 小账，接回时在回忆块靠前摆一节〔挂在心里的〕，一条一行、最多 8 条（身子安全类的永远摆）；只读不写。单测 `tests/test_keepin_1224.py`。
+
+**English — 0.2.40:** optional `keep_in_mind_path` (off by default): the recall block gets a short "on my mind" section read from a jsonl ledger (one line each, up to 8; health/safety items are always shown; read-only).
+
 ## 0.2.39（2026-12-23，核出的漏记直接进表、只指新增行、终端窄样式；分支 46tech/v0239-1223）
 
 - 接回时程序核出"账上没有"的事，**确定**没办完的直接插进滚动单表格（新编号，只插新行，原有行一个字不动）：原行明说还没办/在等、没有办完或作废的说法、不是归档卷里翻出来的。其余拿不准的照旧记进漏记那一处（`gap_pending.md` 或待办本【呼吸核出漏记】节）。没有滚动单的本子、todos.md 条目引用式正本照旧。开关 `gap_to_table`（缺省 true）。

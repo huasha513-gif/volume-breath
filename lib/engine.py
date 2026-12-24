@@ -26,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import vb_load  # noqa: E402
+import vb_claude  # noqa: E402
 
 
 def _boot_core():
@@ -257,6 +258,7 @@ class Engine(Run):
             if self.cyc["n"] > 1:
                 self.log(f"本周期第 {self.cyc['n']} 回呼吸(整理好了记号 {self.cyc['todo_done_at']}, 核账兵交回记号 {self.cyc['audit_back_at']})")
             self.clear_old_signals()
+            self.pick_claude()
             self.backup()
             self.plan()
             # 0.2.10: 开始纸条在起笔写卷之前就排进队(写卷一开头就失败也照发, 窗不会只收到"建账本"那句就没下文)
@@ -285,6 +287,39 @@ class Engine(Run):
         except Exception as e:
             self.fail(f"脚本出错 {type(e).__name__}: {e}")
             raise
+
+    def pick_claude(self):
+        """0.2.41: 开局定好用哪个 claude 程序(写卷、核账兵、背书考同一个), 记进 run.log."""
+        path, note = vb_claude.resolve(self.cfg)
+        self.cfg["claude_bin"] = self.args.claude_bin = path
+        self.log(note)
+
+    def tell_fail(self, why):
+        """0.2.41: 呼吸没成时跑配置里的 fail_cmd(缺省没配 = 不跑); 同一会话 fail_cmd_gap_s 秒里只跑一次; 出错只记日志."""
+        cmd = self.cfg.get("fail_cmd")
+        if not cmd:
+            return
+        try:
+            now = time.time()
+            last = read_state(self.sid).get("fail_told_at")
+            if last and now - last < float(self.cfg.get("fail_cmd_gap_s") or 0):
+                self.log("没成通知: 这个会话刚通知过, 这回不再跑 fail_cmd")
+                return
+            label = self.cfg.get("notify_label") or self.sid[:8]
+            values = {"{text}": f"【呼吸·没成】{label}：停在半路：{why}。run 目录 {self.dir}", "{why}": why, "{label}": label}
+            argv = []
+            for c in cmd:
+                c = str(c)
+                for k, v in values.items():
+                    c = c.replace(k, v)
+                argv.append(c)
+            r = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=180,
+                               env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+            self.log(f"没成通知 rc={r.returncode}")
+            if r.returncode == 0:
+                self.st(fail_told_at=now)
+        except Exception as ex:
+            self.log(f"没成通知没发出去 {type(ex).__name__}: {ex}")
 
     def notify(self, step, extra=""):
         """0.2.13: 三步(开始 / 回忆写好 / 接回成功或没成)各按配置 notify_cmd 通知一次; 后台线程跑, 同一步只通知一回, 出错只记日志."""
@@ -331,6 +366,7 @@ class Engine(Run):
         self.st(phase="failed", error=why, retry_after=time.time() + (3600 if self.blocked_final else 900), notified_fail=False)
         self.notify("没成", f"停在半路：{why}。")
         self.fail_note(why)
+        self.tell_fail(why)
         self.notify_flush()
 
     def fail_note(self, why):
@@ -617,14 +653,56 @@ class Engine(Run):
         self.outbox.put(text, still_valid=lambda b=t2: not self.hw.spoke_since(b), silent_since=t2)
         self.log("核账兵交回比第二张找人纸条晚, 对方还是没说话: 第二张找人纸条再递一回(先说一声再放行)")
 
-    def fallback_step(self, now):
+    def hard_line(self):
+        """0.2.41: 用量到这儿就不能再等了."""
+        v = self.cfg.get("fallback_hard_tokens")
+        if v:
+            return int(v)
+        fb = int(self.cfg.get("fallback_tokens") or 0)
+        window = int(self.cfg.get("window_tokens") or int(self.cfg.get("trigger_tokens") or 0) / 0.88)
+        hard = fb + max(0, int((window - fb) * 0.3))
+        ft = int(self.cfg.get("force_tokens") or 0)
+        return min(hard, ft) if ft > fb else hard
+
+    def late_eligible(self, use, reach):
+        """0.2.41: 这一程还能不能走"过了兜底线先找一次人": 开着、一次还没找过、对方没说过话、离硬顶还远."""
+        return bool(float(self.cfg.get("fallback_reach_wait_s") or 0) and reach is not None and not reach.stage
+                    and not reach.replied_once and not getattr(self, "_reach_queued", None)
+                    and use < self.hard_line() and self.hw.last_since(self.started) is None)
+
+    def late_reach(self, now, use, reach):
+        """0.2.41: 过了兜底线却一次还没找过人(补跑/重起常见): 先叫窗去找, 短等一会儿. 返回 True = 还在等, 兜底先不递."""
+        wait = float(self.cfg.get("fallback_reach_wait_s") or 0)
+        late = getattr(self, "_late", None)
+        if late is None:
+            if not self.late_eligible(use, reach):
+                return False
+            late = self._late = {"queued": now, "sent": None}
+            reach.stage, reach.stopped_why = 3, "过了兜底线, 已叫窗去找"
+            self.outbox.put(vb_notes.render("reach_late", None, tokens=use, mins=max(1, int(wait // 60))),
+                            still_valid=lambda: self.hw.last_since(self.started) is None,
+                            on_sent=lambda: late.update(sent=time.time()))
+            self.log(f"用量 {use} 过了兜底线但还没找过对方: 先递纸条叫窗去找, 等 {wait:.0f} 秒(到 {self.hard_line()} 就不等了)")
+            return True
+        if use >= self.hard_line():
+            self.log(f"用量 {use} 离硬顶太近: 不再等对方")
+            return False
+        since = late["sent"] or late["queued"] + wait      # 纸条一直递不进窗: 最多等两倍
+        return now - since < wait
+
+    def fallback_step(self, now, reach=None):
         fb = int(self.cfg.get("fallback_tokens") or 0)
         if not fb or self.fb_noted or now - self.fb_checked < 10:
             return
         self.fb_checked = now
         use = last_usage(self.path)
         if vb_flow.line_due(use, fb):
+            if reach is not None and self.late_reach(now, use, reach):
+                return
             self.fb_noted = True
+            if getattr(self, "_late", None) and self.hw.last_since(self.started) is not None:
+                self.log("叫窗找人以后对方回话了: 不递兜底纸条")
+                return
             self.outbox.put(vb_notes.render("fallback", None, tokens=use, ready=self.tool_cmd("ready")))
             self.log(f"用量 {use} 到了兜底线 {fb}, 还没放行: 递兜底纸条")
 
@@ -657,6 +735,9 @@ class Engine(Run):
         self._force_checked = now
         ft = self.force_line()
         use = last_usage(self.path)
+        if (ft and use and use >= ft and not getattr(self, "fb_noted", True) and int(self.cfg.get("fallback_tokens") or 0)
+                and (self._late or self.late_eligible(use, getattr(self, "_reach", None)))):
+            ft = max(ft, self.hard_line())       # 0.2.41: 要找人、正在短等时, 强制线让到硬顶
         if vb_flow.line_due(use, ft):
             return True, f"用量 {use} 到了强制线 {ft}"
         if self.pane_hit_wall():
@@ -668,6 +749,7 @@ class Engine(Run):
         0.2.11: 回忆写好以后, 用量到强制线(force_tokens)或窗撞了 CC 的墙, 不再等放行和核账兵, 直接往下走; 核账兵照跑, 接回后交回照递给窗."""
         reach = vb_flow.Reach(steps=(float(self.cfg["reach_text_s"]), float(self.cfg["reach_call_s"])))
         self.fork_ready, self.fb_noted, self.fb_checked = False, False, 0.0
+        self._late, self._reach = None, reach
         self.forced = None
         last_note = 0.0
         while True:
@@ -705,7 +787,7 @@ class Engine(Run):
                 ra = getattr(self, "reach_again_after_audit", None)
                 if ra is not None:
                     ra(now)
-                self.fallback_step(now)
+                self.fallback_step(now, reach)
             if now - last_note >= 300:
                 self.log(f"等着: 回忆{'写好了' if self.fork_ready else '还在写'}, 核账兵{'还没收完' if hold else '没拦着'}, 放行{'在' if rel else '还没有'}")
                 last_note = now

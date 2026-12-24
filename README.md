@@ -4,9 +4,13 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.39）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.41）
 
-> **最近更新**：0.2.39 —— ①接回时核出的漏记，确定没办完的**直接补进滚动单表格**，纸条只说新补了哪几行（拿不准的照旧记进漏记那一处）；②`breath todo-view --new` 只列上回出表以后新加的行；③终端窄样式 `--narrow`。表格能不能左右滑着看，取决于你用什么页面看：网页聊天页一般可以，终端里会折行，在终端看的人可用窄样式（`todo_view_style: "narrow"`）。
+> **最近更新**：0.2.41 —— ①新模型要更新的 Claude Code 才认时，写卷程序会自己找本机最新的、不认就换下一个，都不认才换备用模型；`doctor` 能查认不认。②呼吸补跑时已经过了兜底线，也先叫窗找对方一次、等几分钟再兜底。③可选 `fail_cmd`：呼吸没成时通知你（缺省不开）。
+>
+> 上一版 0.2.40 —— 回忆块可选加一节〔挂在心里的〕（`keep_in_mind_path`，缺省不开）：指向一个 jsonl 小账，一条一行、最多 8 条，身子安全类的永远摆，只读不写。
+>
+> 0.2.39 —— ①接回时核出的漏记，确定没办完的**直接补进滚动单表格**，纸条只说新补了哪几行（拿不准的照旧记进漏记那一处）；②`breath todo-view --new` 只列上回出表以后新加的行；③终端窄样式 `--narrow`。表格能不能左右滑着看，取决于你用什么页面看：网页聊天页一般可以，终端里会折行，在终端看的人可用窄样式（`todo_view_style: "narrow"`）。
 >
 > 上一版 0.2.38 —— **老待办本自动升成滚动本**：不用手工换。呼吸开工、整理待办之前，插件认出还没有"滚动单"的待办本就自己升：原本整份备份（同目录 `.bak_<日期>`），一条一张卡摆进滚动单，原文一字不改整段接到末尾【附录】，出一张对照表说清每一条去了哪；对不上账就不换，并在纸条里告诉你原因。事件和钩子照抄原行，不编；原本没记日期的标明。"做到哪/下一步"那一行和规矩速查节会抄到新本子最上面；不带年份的日期按离当天最近（最多晚 60 天）的年份认，将来的记成期限。开关 `todo_automigrate`（缺省开）。另修 `todo-view --session` 给门牌名时排错本子。
 >
@@ -110,6 +114,7 @@ claude plugin install volume-breath@volume-breath-local
 | `open_items_pointer` | true | 0.2.32：回忆块里归档卷②没办完的事，在待办正本里对得硬的换成"→ 正本「原行开头…」"指针（程序生成；原卷、待办本不动）；对得软的原样留着、记岔路账。false = 不换 |
 | `weekly_rollup` / `weekly_words` | true / null | 0.2.32：老归档卷（整卷原文已不在眼前、满 3 天）按周收成周记（一回一段、整周满 3 天才收，写完记 sha 进 `weekly_index.jsonl`，下回开工校验），回忆块里只剩一行指到周记；被动过的周记不用、记岔路账。`weekly_words` = 写周记的说明书，null = 插件自带 `words/weekly_words.md`。false = 不收 |
 | `todo_automigrate` | true | 0.2.38：呼吸开工时把还没有"滚动单"的待办本自动升成滚动本（先备份、原文进附录、出对照表，对不上账不换）；false = 不动本子 |
+| `keep_in_mind_path` | 空（不加） | 0.2.40：jsonl 小账路径，一行一条 `{"text","kind": safety/promise/care,"status": open/released,"touched","expires","until","her"}`；回忆块靠前摆一节〔挂在心里的〕，最多 8 条（safety 永远摆），只读不写 |
 | `gap_to_table` | true | 0.2.39：接回时核出的漏记，确定没办完的直接补进滚动单表格；false = 全记进漏记那一处 |
 | `todo_view_style` | "table" | 0.2.39：`breath todo-view` 的样子。"narrow" = 窄样式（事件截短、备注和钩子换行缩进），给没有网页、只在终端看的人；命令行 `--narrow` / `--wide` 临时切 |
 | `todo_stamp` / `lang` | true / "zh" | 0.2.34：窗报待办整理好了时，在待办本最上面盖一行理账日期（一回一次）；`lang` 管那一行的写法（zh 中文星期 / en 英文） |
@@ -127,7 +132,12 @@ claude plugin install volume-breath@volume-breath-local
 | `todo_book` / `todo_done` | null | 可选的待办文件。不配：`audit` 开着（缺省）就自动建两本（见下面"呼吸前派兵查漏"），待办核对从第二回呼吸起用自动建的那本；`audit: false` 且没配就跳过待办核对 |
 | `book_key` | null | 可选的本子名：自动建的两本放 `<数据目录>/books/<book_key>/`；不设 = 照旧按项目目录。环境变量 `VOLUME_BREATH_BOOK_KEY` 优先。见下面"同一个目录开好几个会话" |
 | `model` / `write_effort` / `index_effort` | 会话模型 / high / medium | 写卷用的模型和力度 |
-| `claude_bin` | 启动本会话的那个 claude | 写卷调的可执行文件 |
+| `claude_bin` | 本机版本最高的 claude | 写卷调的可执行文件；写了就用它（0.2.41 起没写会自己找最新的） |
+| `claude_search` | 几处常见安装位置 | 除 PATH 外还到哪里找 claude（通配路径列表） |
+| `fallback_reach_wait_s` | 300 | 一上来就过了兜底线且还没找过人：先叫窗找对方，等这么久再兜底；0 = 不等 |
+| `fallback_hard_tokens` | 自动 | 用量到这儿就不等了；缺省 = 兜底线到窗口顶的三成处 |
+| `fail_cmd` | 不开 | 呼吸没成时跑的命令（列表，`{text}` `{why}` `{label}` 会替换） |
+| `fail_cmd_gap_s` | 3600 | 同一会话多久内只跑一次 `fail_cmd` |
 | `archive_threshold` 等 | 见 `lib/config.py` | 归档门槛、日界/换话题间隔、字数上限、重试等，全部可调 |
 
 用 200K 窗口的人（估值，请按你自己窗里实际撞墙的数调）：Claude Code 的墙大约在窗口的九成二上下（窗口减去给输出留的那一截；我们在一个 262144 的窗上实测在 243061 撞墙），所以 200K 窗建议开始线 `trigger_tokens` 约 15–16 万（取 160000 即窗口八成）、兜底 `fallback_tokens` 和 `force_tokens` 不超过 17.6 万（176000，窗口八成八，给写卷期间的涨幅留出余量）、`keep_raw` 约 60000；千万别把兜底配到窗口的九成，可能还没到线就先撞墙。这组数来自我们在复制件上的实测（我们自己的呼吸流程：17 万开始能接回、背书 8/8；18.5 万开始也能接回，但写卷期间涨到约 19.6 万就说不了话），插件原版在 200K 窗上没单独测过，请先在复制件上试一回再定。1M 窗用缺省的 88 万 / 90 万，离墙有好几万的余量。
@@ -298,7 +308,11 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.39):** items found missing at graft time are added straight into the rolling to-do table when clearly still open, and the note lists just the new rows (unsure ones still go to the gap list; `gap_to_table`). `breath todo-view --new` lists rows added since the last view. Whether the table can be scrolled sideways depends on where you read it (web chat pages usually can); in a terminal it wraps, so use the narrow layout: `--narrow` or `todo_view_style: "narrow"`.
+**Latest (0.2.41):** The volume writer picks a Claude Code binary that knows your model (newest found, or your `claude_bin`), switching to a newer one on "does not support this model" before falling back to another model; `doctor` checks this. A breath that starts already past the fallback line now asks the window to reach you once and waits a few minutes first. Optional `fail_cmd` notifies you when a breath stops half-way.
+
+**Recent update (0.2.40):** optional `keep_in_mind_path` (off by default) adds a short "on my mind" section to the recall block, read from a jsonl ledger (one line each, up to 8, safety items always shown, read-only).
+
+**Previous update (0.2.39):** items found missing at graft time are added straight into the rolling to-do table when clearly still open, and the note lists just the new rows (unsure ones still go to the gap list; `gap_to_table`). `breath todo-view --new` lists rows added since the last view. Whether the table can be scrolled sideways depends on where you read it (web chat pages usually can); in a terminal it wraps, so use the narrow layout: `--narrow` or `todo_view_style: "narrow"`.
 
 **Previous update (0.2.38):** Old to-do books upgrade themselves. Before the tidy-up step of a breath, a book with no rolling list (a heading containing "滚动单") is converted automatically: the whole original is backed up next to it (`.bak_<date>`), each item becomes one card in the rolling list, the original text is kept word for word in an appendix at the end, and a cross-reference table records where every item went. If the counts do not reconcile, or no items can be recognised, the book is not touched and the start note says why. Event text and hooks are copied from the original lines; items with no date are marked as such. The "where we are / next step" line and rules sections are also copied to the top of the new book; dates without a year resolve to the nearest year (at most 60 days ahead), and future dates are recorded as due dates. Recognised: bullet and numbered lists, checkboxes, table rows; struck-through or ticked items and done/rules/appendix sections get no card. Switch: `todo_automigrate` (default on). Also fixed: `todo-view --session <tmux session name>` could show another book.
 

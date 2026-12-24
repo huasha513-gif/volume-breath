@@ -10,6 +10,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
+import vb_claude  # noqa: E402
 import engine  # noqa: E402
 import vb_notes  # noqa: E402
 import vb_audit  # noqa: E402
@@ -102,7 +103,42 @@ def claude_version(cfg):
         return None
 
 
-def check(cwd=None, env=None):
+def last_model(cfg):
+    """拿哪个模型去试写卷程序: 配置 model; 没配 = 最近见过的会话里最后一次回话用的模型. 都没有 = None."""
+    if cfg.get("model"):
+        return cfg["model"]
+    seen = sorted(glob.glob(os.path.join(cfgmod.data_dir(), "seen", "*")), key=os.path.getmtime, reverse=True)
+    for s in seen[:5]:
+        try:
+            with open(s, encoding="utf-8") as f:
+                path = json.load(f).get("path")
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - 2_000_000))
+                found = re.findall(rb'"model"\s*:\s*"(claude-[a-z0-9.\[\]-]+)"', f.read())
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if found:
+            return found[-1].decode()
+    return None
+
+
+def probe_model(path, model):
+    """让写卷程序用这个模型回一个字(花一点点额度). → (级别, 文字)."""
+    try:
+        r = subprocess.run([path, "-p", "--no-session-persistence", "--safe-mode", "--tools", "", "--model", model,
+                            "--output-format", "json"], input="只回一个字: 好", capture_output=True, text=True, timeout=180,
+                           cwd=cfgmod.data_dir(), env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+    except (OSError, subprocess.SubprocessError) as ex:
+        return "warn", f"写卷程序认不认模型 {model}: 没试成({type(ex).__name__})"
+    said = (r.stdout or "") + (r.stderr or "")
+    if vb_claude.UNSUPPORTED_RE.search(said):
+        return "bad", f"写卷程序认不了模型 {model}: 升级 Claude Code, 或在配置里用 claude_bin 指一个新的"
+    if r.returncode == 0 and '"is_error":true' not in said.replace(" ", ""):
+        return "ok", f"写卷程序认得模型 {model}"
+    return "warn", f"写卷程序认不认模型 {model}: 没试成(rc={r.returncode}, {said.strip()[:120]})"
+
+
+def check(cwd=None, env=None, probe=None):
     """返回 [(级别, 文字)]; 级别: ok / info / warn / bad."""
     cfg = cfgmod.load(cwd)
     out = []
@@ -110,6 +146,15 @@ def check(cwd=None, env=None):
         out.append(("bad", cfg["_error"]))
     if cfg.get("_unknown"):
         out.append(("warn", f"配置里有不认识的键(已忽略): {cfg['_unknown']}"))
+    cfg["claude_bin"], note = vb_claude.resolve(cfg)
+    out.append(("info", note))
+    model = last_model(cfg)
+    if os.environ.get("VOLUME_BREATH_NO_PROBE"):
+        out.append(("info", "写卷程序认不认你的模型: 按 VOLUME_BREATH_NO_PROBE 跳过"))
+    elif model:
+        out.append((probe or probe_model)(cfg["claude_bin"], model))
+    else:
+        out.append(("info", "写卷程序认不认你的模型: 还不知道你用哪个模型(跑过一轮对话或配 model 以后再查)"))
     v = claude_version(cfg)
     out.append(("ok" if v else "warn", f"claude 版本 {v or '读不出(检查 claude_bin 配置)'}; 钩子/接回在 2.1.281、2.1.329 和 2.1.332 上测过"))
     ac, src = auto_compact_state()

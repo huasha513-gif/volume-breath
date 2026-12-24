@@ -21,6 +21,7 @@ KINDS = {
     "forced_back": "撞线/撞墙被直接接回的, 接回后附在【呼吸·完成】前面(提醒窗第一句先自己跟对方说一声)",
     "fail": "这回停了",
     "fallback": "过了兜底线、人还没放行",
+    "reach_late": "0.2.41 一上来就过了兜底线、还没找过人: 先叫窗去找, 等几分钟再兜底",
     "reach1": "找人第一步(报整理好了后 15 分钟对方没说话)",
     "reach2": "找人第二步(再 15 分钟; 能打电话就打电话)",
     "reach_ask": "对方回过话但没说可以接, 对方最后一句后 15 分钟没再说话(0.2.15: 叫窗轻轻问一句能不能接, 最多再来两张; 不发短信不打电话)",
@@ -40,7 +41,7 @@ KINDS = {
     "health_usage": "0.2.25 体检: 接回后头一次真请求的用量比估的多太多或超过目标上限(窗回了话才量得到, 另递一张)",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("forced_back", "reach1", "reach2", "reach_ask", "fail", "todo_remind", "todo_spawned", "books_busy", "gap", "unverified", "fallback")
+ONE_LINE = ("forced_back", "reach_late", "reach1", "reach2", "reach_ask", "fail", "todo_remind", "todo_spawned", "books_busy", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
 HUMAN = None   # 0.2.13: 配置 human_label; 纸条文案里的"对方"填完数后换成它(None/"对方" = 不换)
 DEFAULT_HUMAN = "对方"
