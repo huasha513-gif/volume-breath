@@ -1762,6 +1762,9 @@ def check_l4(sec, corpus):
     return ok, bad
 
 
+LABEL_RE = re.compile(r'^[^「『“"：:]*[：:](?=\s*[「『“"])')      # ⑤行里紧挨着引号的那个"标签："
+
+
 def check_l5(sec, corpus, slack_min=TIME_SLACK_MIN):
     """⑤对方定过的数: 只认对方说出口的(拿我的话核等于我提的数也能冒充对方定的).
     每行要有时刻; 带引号的, 引号里是对方某一句里连续的一段, 那句时刻跟这行差不过 slack 分钟;
@@ -1777,6 +1780,10 @@ def check_l5(sec, corpus, slack_min=TIME_SLACK_MIN):
         rest = line[m.end():]
         qs = [next(g for g in mm.groups() if g is not None) for mm in QUOTE_RE.finditer(rest)]
         bare = QUOTE_RE.sub(" ", rest)
+        # 0.2.44: 引号里那句自己就带着数时, 冒号前的标签里的数(版本号之类, 如"4.5的上下文大小")不拿去跟原话对
+        lab = LABEL_RE.match(rest)
+        if lab and any(re.search(r"\d", q) for q in qs):
+            bare = QUOTE_RE.sub(" ", rest[lab.end():])
         nums = NUM_RE.findall(DATELIKE_RE.sub(" ", bare))
         near = [(h, raw) for h, n, raw in corpus.her if h and abs((h - t).total_seconds()) <= slack_min * 60]
         why = None

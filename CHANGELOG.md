@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.44（2026-12-25，"定过的数"那一栏不再因为标签里的数字整回停掉）
+
+出过的事：回忆里"对方定过的数"有一行写成「4.5的上下文窗口大小：『他只有200k…』」。程序要求行里每个数字都在对方那句原话里，标签里的版本号 4.5 不在，判红；改三回都没改掉，整回呼吸停了。
+
+- 现在：引号里那句**自己就带着数**时，冒号前标签里的数字不再拿去对。引号里的话照旧逐字核；引号里没有数、或者冒号后面另写了数的，照旧要在原话里。
+- 单测 `tests/test_l5_label_1225.py`。
+
+**English:** in the "numbers they set" column, digits in the label before the colon (a version number, say) are no longer required to appear in the quoted sentence, as long as the quote itself contains a number. Quotes are still matched verbatim.
+
 ## 0.2.43（2026-12-25，归档卷编目录那一步不再被安全闸连着拦）
 
 出过的事：归档卷要写一份目录，模型第一回在回话里带出了 `<thinking_mode>` 这样的标签，格式核没过；重写的纸条把这段回话原样贴了回去，之后每一回都被安全闸当成套内部推理拦下，白试了好几回，最后只能用程序拼的目录。这版改了三处：

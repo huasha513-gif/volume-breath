@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.43）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.44）
 
-> **最近更新**：0.2.43 —— 归档卷编目录那一步不再被安全闸连着拦：①重写的纸条不再把上一回的回话贴回去；②回话里的 thinking 标签先剥掉再核；③几回都被拦就只为这一步换个模型试一回。
+> **最近更新**：0.2.44 —— “定过的数”那一栏不再因为标签里的数字（比如版本号 4.5）判红、让整回呼吸停掉；引号里的原话照旧逐字核。
+>
+> 上一版 0.2.43 —— 归档卷编目录那一步不再被安全闸连着拦：①重写的纸条不再把上一回的回话贴回去；②回话里的 thinking 标签先剥掉再核；③几回都被拦就只为这一步换个模型试一回。
 >
 > 上一版 0.2.42 —— ①接回后的"开场包"不再低估：认同一门牌上一回的实测，没有记录按 9 万保底。②回忆块超顶时自动把最老的归档卷再收一档（只留没办完的和目录，原卷不动），不再只报"请本人看"。
 >
@@ -315,7 +317,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.43):** The table-of-contents step for archived volumes no longer gets blocked repeatedly: the retry prompt no longer quotes the rejected reply, thinking tags are stripped before checking, and a blocked step is tried once on another model (`idx_fallback_model`).
+**Recent update (0.2.44):** A digit in a label of the "numbers they set" column no longer stops a whole breath; quotes are still matched verbatim.
+
+**0.2.43:** The table-of-contents step for archived volumes no longer gets blocked repeatedly: the retry prompt no longer quotes the rejected reply, thinking tags are stripped before checking, and a blocked step is tried once on another model (`idx_fallback_model`).
 
 **0.2.42:** The opening pack re-added after a graft is no longer under-estimated (last real measurement for the same window name, else a 90k floor capped at 9% of the window). When the recall block is over its cap, the oldest archived volumes are folded one step further instead of only asking you to look.
 
