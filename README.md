@@ -308,9 +308,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Latest (0.2.41):** The volume writer picks a Claude Code binary that knows your model (newest found, or your `claude_bin`), switching to a newer one on "does not support this model" before falling back to another model; `doctor` checks this. A breath that starts already past the fallback line now asks the window to reach you once and waits a few minutes first. Optional `fail_cmd` notifies you when a breath stops half-way.
+**Recent update (0.2.41):** The volume writer picks a Claude Code binary that knows your model (newest found, or your `claude_bin`), switching to a newer one on "does not support this model" before falling back to another model; `doctor` checks this. A breath that starts already past the fallback line now asks the window to reach you once and waits a few minutes first. Optional `fail_cmd` notifies you when a breath stops half-way.
 
-**Recent update (0.2.40):** optional `keep_in_mind_path` (off by default) adds a short "on my mind" section to the recall block, read from a jsonl ledger (one line each, up to 8, safety items always shown, read-only).
+**0.2.40:** optional `keep_in_mind_path` (off by default) adds a short "on my mind" section to the recall block, read from a jsonl ledger (one line each, up to 8, safety items always shown, read-only).
 
 **Previous update (0.2.39):** items found missing at graft time are added straight into the rolling to-do table when clearly still open, and the note lists just the new rows (unsure ones still go to the gap list; `gap_to_table`). `breath todo-view --new` lists rows added since the last view. Whether the table can be scrolled sideways depends on where you read it (web chat pages usually can); in a terminal it wraps, so use the narrow layout: `--narrow` or `todo_view_style: "narrow"`.
 
