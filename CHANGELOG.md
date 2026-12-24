@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.43（2026-12-25，归档卷编目录那一步不再被安全闸连着拦）
+
+出过的事：归档卷要写一份目录，模型第一回在回话里带出了 `<thinking_mode>` 这样的标签，格式核没过；重写的纸条把这段回话原样贴了回去，之后每一回都被安全闸当成套内部推理拦下，白试了好几回，最后只能用程序拼的目录。这版改了三处：
+
+- 重写目录的纸条**不再贴上一回写的东西**，只说第几行、错在哪。
+- 目录回话里混进 `<thinking>` / `<thinking_mode>` 标签时，**先剥掉再核格式**。
+- 目录这一步几回都被拦时，**换一个模型试一回**（新配置 `idx_fallback_model`，缺省 `claude-sonnet-5-5`，只换这一步，写回忆的模型不动；设成 null = 不换）。以前窗本身就用备用模型时没有别的可换。
+- 单测 `tests/test_idx_block_1225.py`。
+
+**English:** the table-of-contents step for archived volumes no longer pastes the rejected reply back into the retry prompt (only line numbers and what was wrong), strips `<thinking>` / `<thinking_mode>` tags before the format check, and, if every attempt is blocked, tries `idx_fallback_model` (default `claude-sonnet-5-5`, this step only).
+
 ## 0.2.42（2026-12-24，开场包不再低估；回忆块超顶自动再收一档；分支 46tech/v0242-openpack-blockcap-1224）
 
 - **开场包估算**：接回后会新贴系统提示、工具说明这一包，挂的工具多时远比估的大（实测一个窗估 6.1 万、实际约 9.9 万，接回后直接超了目标上限）。现在：本会话没有实测时，拿**同一个门牌**（`book_key`；没配就用 tmux 会话名+项目目录）上一回接回实测的开场包总量当保底，换了新会话号也接得上；门牌也没有记录时，开场包合起来至少按 `open_pack_floor`（缺省 90000，小窗口按窗口 9% 封顶；0 = 老样子）。开局在 run.log 写明用的是哪一个。工具少的环境第一回会多估一些（少留一点原话），接回一次后按实测走。

@@ -2067,10 +2067,10 @@ def check_idx(text, segs):
     有内容的段一段不漏; 范围里全是小标题/只有推测的行整行不出. 返回 (行[(起, 止, 话)], 没过的原因[])."""
     reasons, rows = [], []
     n = len(segs)
-    for l in [l for l in text.split("\n") if l.strip()]:
+    for no, l in enumerate([l for l in text.split("\n") if l.strip()], 1):
         m = IDX_LINE_RE.match(l)
         if not m:
-            reasons.append(f"格式不对「{l.strip()[:30]}」(每行要写成“段12-17 · 一句话”)")
+            reasons.append(f"第 {no} 行格式不对「{l.strip()[:30]}」(每行要写成“段12-17 · 一句话”)")
             continue
         a = int(m.group(1))
         b = int(m.group(2) or a)
@@ -2132,6 +2132,26 @@ def idx_user_prompt(span, vol, segs):
     return IDX_PROMPT.format(vol=vol, span=span, mc=IDX_MAX_CHARS, ml=IDX_MAX_LINES, segs=body)
 
 
+THINK_BLOCK_RE = re.compile(r"<(thinking(?:_mode)?)\b[^>]*>.*?</\1>", re.S | re.I)
+THINK_TAG_RE = re.compile(r"</?thinking(?:_mode)?\b[^>]*>", re.I)
+
+
+def strip_idx_thinking(text):
+    """0.2.43: 目录回话里混进 <thinking>/<thinking_mode> 这类标签时先剥掉再核. 成对的整块去掉;
+    只有半个标签的, 说明前后是想事情的话, 只留合格式的目录行."""
+    if not THINK_TAG_RE.search(text):
+        return text
+    text = THINK_BLOCK_RE.sub("", text)
+    if THINK_TAG_RE.search(text):
+        text = "\n".join(l for l in THINK_TAG_RE.sub("\n", text).split("\n") if IDX_LINE_RE.match(l))
+    return text.strip()
+
+
+def retry_reasons(reasons):
+    """重写那张纸条里只说哪一行、错在哪, 不带上一回写的任何原文(带着想事情的标签贴回去, 会被安全闸当成套内部推理一路拦)."""
+    return [re.sub(r"「[^」]*」", "", r) for r in reasons[:12]]
+
+
 def make_idx(runner, segs, vol, span, *, fix_rounds, log=lambda m: None):
     """让写手出这一卷的目录, 程序核; 核不过照原因让他重写(最多 fix_rounds 回), 还不行/调不通就退回程序生成的目录(保底, 不拦呼吸).
     runner(tag, user) -> {"ok","text","error"}. 返回 {"idx","n_lines","by","attempts","reasons"}."""
@@ -2145,14 +2165,14 @@ def make_idx(runner, segs, vol, span, *, fix_rounds, log=lambda m: None):
             reasons = [f"调他没成({rec.get('error')})"]
             log(f"卷 {vol} 目录第 {k + 1} 回没成: {reasons[0]}")
             continue
-        last = rec["text"].strip().strip("`").strip()
+        last = strip_idx_thinking(rec["text"]).strip().strip("`").strip()
         rows, reasons = check_idx(last, segs)
         if not reasons:
             idx = render_idx(rows, segs, vol)
             return {"idx": idx, "n_lines": len(rows), "by": "model", "attempts": k + 1, "reasons": []}
         log(f"卷 {vol} 目录第 {k + 1} 回核没过: {'；'.join(reasons)[:300]}")
-        user = (user0 + "\n\n〔你上一回写的目录没收，原因〕\n" + "\n".join(reasons[:12])
-                + "\n〔你上一回写的〕\n" + last[:1500] + "\n这一回照规矩重写整份目录。")
+        user = (user0 + "\n\n〔你上一回写的目录没收，原因〕\n" + "\n".join(retry_reasons(reasons))
+                + "\n这一回照规矩重写整份目录，只输出目录行。")
     idx = mech_idx(segs, vol)
     log(f"卷 {vol} 目录他写了 {fix_rounds + 1} 回都没核过, 退回程序生成的目录(没拦呼吸)")
     return {"idx": idx, "n_lines": idx.count("\n"), "by": "mech", "attempts": fix_rounds + 1, "reasons": reasons}
@@ -4445,13 +4465,28 @@ class Run:
             try:
                 return {"ok": True, "text": self.call(tag, user, effort=self.args.index_effort)}
             except Blocked as ex:
-                return {"ok": False, "error": str(ex)}
+                return self.idx_fallback(tag, user, ex)
 
         r = make_idx(runner, paras, v, f"{e['start_local']} 至 {e['end_local']}", fix_rounds=self.args.fix_rounds, log=self.log)
         idx = r["idx"]
         self.log(f"卷 {v} 的目录: {r['n_lines']} 行(由{'模型写、程序核过' if r['by'] == 'model' else '程序按段取开头' if r['by'] == 'mech' else '无需目录'}, "
                  f"写了 {r['attempts']} 回, 每行带来源指针 {arch_ptr(v)}), 共 {len(paras)} 段; 留在眼前的①②④⑤ {len(keep)} 字({how}, 逐行跟原卷核过)")
         return {"keep": keep, "idx": idx, "n_lines": r["n_lines"], "keep_how": how, "by": r["by"], "attempts": r["attempts"]}
+
+    def idx_fallback(self, tag, user, why):
+        """0.2.43: 目录这步几回都被拦/出错: 换 idx_fallback_model 试一回(只这一步换, 写卷模型不动). 写卷本来就是备用模型时也有路走."""
+        alt = getattr(self.args, "idx_fallback_model", None)
+        if not alt or str(self.model).split("[")[0] == alt.split("[")[0]:
+            return {"ok": False, "error": str(why)}
+        keep, self.model = self.model, alt
+        self.log(f"{tag} 没成: 目录这一步换 {alt} 试一回(写卷模型还是 {keep})")
+        self.detour("目录换模型", f"{tag} 在 {keep} 上几回没成, 目录这一步换 {alt}")
+        try:
+            return {"ok": True, "text": self.call(tag + "_alt", user, effort=self.args.index_effort)}
+        except Blocked as ex:
+            return {"ok": False, "error": str(ex)}
+        finally:
+            self.model = keep
 
     def pick_legacy_keep(self, e, body):
         lines = body.split("\n")
