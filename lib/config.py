@@ -22,6 +22,10 @@ DEFAULTS = {
                       "~/.local/opt/cc/*/node_modules/.bin/claude", "~/.npm-global/bin/claude", "~/.nvm/versions/node/*/bin/claude"],   # 0.2.41: claude_bin 没指定时, 除 PATH 外还到这些地方找, 取版本最高的; 可以换成自己的
     "fallback_reach_wait_s": 300,    # 0.2.41: 一上来就过了兜底线、还一次没找过人: 先递纸条叫窗去找, 等这么多秒再走兜底; 0 = 不等(老样子)
     "fallback_hard_tokens": None,    # 0.2.41: 用量到这儿就不等了直接兜底; None = 兜底线到窗口顶之间的三成处(force_tokens 配得比兜底线高时取两者里低的)
+    "reach_start_cmd": None,         # 0.2.45: 开始呼吸那一刻就跑的命令(列表; "{label}" = 会话称呼), 用来先告诉对方一声(比如发短信); None = 不跑(缺省)
+    "reach_call_cmd": None,          # 0.2.45: 要兜底/强制/不等对方就往下走之前, 对方从开始到现在一句没回时跑一次(比如打电话), 跑完照常往下走; None = 不跑(缺省)
+    "reach_call_after_s": 240,       # 0.2.45: 起呼吸后至少过这么多秒才打那通电话(让对方有工夫先回开始那条); 用量到硬顶就不等
+    "reach_cmd_gap_s": 3600,         # 0.2.45: 同一会话这么多秒里每条只跑一次(没成自动重试时不连着吵)
     "fail_cmd": None,                # 0.2.41: 呼吸没成时跑的命令(列表; "{text}" 一句话, "{why}" 缘由, "{label}" 会话称呼), 用来通知人; None = 不跑(缺省)
     "fail_cmd_gap_s": 3600,          # 0.2.41: 同一个会话这么多秒里只跑一次 fail_cmd(没成会自动重试, 免得连着吵)
     "words": None,                   # 摘要词文件; None=插件自带 words/summary_words.md

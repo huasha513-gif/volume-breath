@@ -296,6 +296,7 @@ class Engine(Run):
             self.todo_automigrate()
             self.send_start_note()
             self.notify("开始", "开始呼吸了。")
+            self.reach_start()
             self.start_write()
             self.wait_both()
             self.assemble_block()
@@ -319,6 +320,49 @@ class Engine(Run):
         path, note = vb_claude.resolve(self.cfg)
         self.cfg["claude_bin"] = self.args.claude_bin = path
         self.log(note)
+
+    def run_reach(self, kind):
+        """0.2.45: 跑配置里的 reach_start_cmd / reach_call_cmd; 没配 = 不跑; 出错只记日志."""
+        cmd = self.cfg.get(f"reach_{kind}_cmd")
+        if not cmd:
+            return
+        name = {"start": "开始那条通知", "call": "放行前那通电话"}[kind]
+        try:
+            now, key = time.time(), f"reach_{kind}_at"
+            last = read_state(self.sid).get(key)
+            if last and now - last < float(self.cfg.get("reach_cmd_gap_s") or 0):
+                self.log(f"找对方: {name}这个会话刚跑过, 这回不再跑")
+                return
+            label = self.cfg.get("notify_label") or self.sid[:8]
+            self.st(**{key: now})
+            r = subprocess.run([str(c).replace("{label}", label) for c in cmd], capture_output=True, text=True, errors="replace",
+                               timeout=600, env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+            self.log(f"找对方: {name} rc={r.returncode} {(r.stdout or r.stderr).strip()[-200:]}")
+        except Exception as ex:
+            self.log(f"找对方: {name}没跑成 {type(ex).__name__}: {ex}(不拦呼吸)")
+
+    def reach_start(self):
+        if not self.cfg.get("reach_start_cmd"):
+            return
+        th = threading.Thread(target=self.run_reach, args=("start",), daemon=True)
+        th.start()
+        self.__dict__.setdefault("_notify_threads", []).append(th)
+
+    def call_wait(self, use, now):
+        """0.2.45: 离开始太近, 电话先缓一缓(兜底纸条和强制线跟着缓), 用量到硬顶就不缓."""
+        return bool(self.cfg.get("reach_call_cmd") and not getattr(self, "_called", False)
+                    and now - self.started < float(self.cfg.get("reach_call_after_s") or 0)
+                    and (use or 0) < self.hard_line() and self.hw.last_since(self.started) is None)
+
+    def call_her_once(self):
+        """0.2.45: 不等对方就要往下走之前(兜底/强制/放行), 对方从开始到现在一句没回就打一通; 一回呼吸只一次; 接没接都照走."""
+        if not self.cfg.get("reach_call_cmd") or getattr(self, "_called", False):
+            return
+        self._called = True
+        if self.hw.last_since(self.started) is not None:
+            self.log("找对方: 对方回过话, 不打电话")
+            return
+        self.run_reach("call")
 
     def tell_fail(self, why):
         """0.2.41: 呼吸没成时跑配置里的 fail_cmd(缺省没配 = 不跑); 同一会话 fail_cmd_gap_s 秒里只跑一次; 出错只记日志."""
@@ -723,8 +767,13 @@ class Engine(Run):
         self.fb_checked = now
         use = last_usage(self.path)
         if vb_flow.line_due(use, fb):
-            if reach is not None and self.late_reach(now, use, reach):
+            if not self.cfg.get("reach_call_cmd") and reach is not None and self.late_reach(now, use, reach):
                 return
+            call = getattr(self, "call_her_once", None)
+            if call:
+                if self.call_wait(use, now):
+                    return
+                call()
             self.fb_noted = True
             if getattr(self, "_late", None) and self.hw.last_since(self.started) is not None:
                 self.log("叫窗找人以后对方回话了: 不递兜底纸条")
@@ -764,6 +813,8 @@ class Engine(Run):
         if (ft and use and use >= ft and not getattr(self, "fb_noted", True) and int(self.cfg.get("fallback_tokens") or 0)
                 and (self._late or self.late_eligible(use, getattr(self, "_reach", None)))):
             ft = max(ft, self.hard_line())       # 0.2.41: 要找人、正在短等时, 强制线让到硬顶
+        if ft and use and use >= ft and getattr(self, "call_wait", None) and self.call_wait(use, now):
+            ft = max(ft, self.hard_line())
         if vb_flow.line_due(use, ft):
             return True, f"用量 {use} 到了强制线 {ft}"
         if self.pane_hit_wall():
@@ -796,12 +847,14 @@ class Engine(Run):
                 if not rel:
                     self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: Engine.memo_ready_due(self))
             if self.fork_ready and rel and not hold:
+                getattr(self, "call_her_once", lambda: None)()
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")
                 return
             fd = getattr(self, "force_due", None)
             if self.fork_ready and fd is not None:
                 due, why = fd(now)
                 if due:
+                    getattr(self, "call_her_once", lambda: None)()
                     self.forced = why
                     self.st(forced=why, forced_at=now)
                     if self.auditor is not None:

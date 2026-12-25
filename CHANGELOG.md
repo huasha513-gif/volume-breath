@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.45（2026-12-26，开始呼吸就先告诉你，不等你之前打一通电话）
+
+出过的事：一回呼吸开始才 5 分钟就撞到了兜底线，“15/30 分钟没回才找你”那段整个没走到，对方一条短信、一通电话都没收到，它就接回了。
+
+- 新配置 `reach_start_cmd`：**开始呼吸那一刻**就跑一次（比如发条短信）。
+- 新配置 `reach_call_cmd`：要兜底、强制、或不等对方就往下走之前，对方从开始到现在一句没回就跑一次（比如打电话）；接没接都照常往下走。一回只一次。
+- `reach_call_after_s`（缺省 240）：刚开始就撞线时，电话先缓几分钟，让对方有工夫回开始那条；快到硬顶不缓。
+- 配了 `reach_call_cmd` 时，取代 0.2.41 那张“先叫窗去找、等 5 分钟”的纸条。
+- 两个命令缺省都**不配**，不配就跟以前一样；`{label}` 会换成会话称呼；`reach_cmd_gap_s` 内不重复。
+- 自己手写配置单的窗记得把 `notify_cmd` 也配上：没配的话开始、接回、没成都不会通知（我们就漏过一个手写配置的窗，这回补上了）。
+- 单测 `tests/test_reach_cmd_1226.py`。
+
+**English:** two new optional commands, off by default: `reach_start_cmd` runs the moment a breath starts (e.g. send a text), and `reach_call_cmd` runs once before the breath proceeds without you (fallback / force line) if you have not said anything since it started (e.g. place a call); it proceeds whether or not you pick up. `reach_call_after_s` (240) delays the call a little when the breath starts already past the line.
+
 ## 0.2.44（2026-12-25，"定过的数"那一栏不再因为标签里的数字整回停掉）
 
 出过的事：回忆里"对方定过的数"有一行写成「4.5的上下文窗口大小：『他只有200k…』」。程序要求行里每个数字都在对方那句原话里，标签里的版本号 4.5 不在，判红；改三回都没改掉，整回呼吸停了。

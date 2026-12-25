@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.44）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.45）
 
-> **最近更新**：0.2.44 —— “定过的数”那一栏不再因为标签里的数字（比如版本号 4.5）判红、让整回呼吸停掉；引号里的原话照旧逐字核。
+> **最近更新**：0.2.45 —— 可以让呼吸**一开始就先告诉你**（`reach_start_cmd`），并在**不等你就往下走之前打一通电话**（`reach_call_cmd`），撞线再快也不会跳过。两个缺省都不开。
+>
+> 上一版 0.2.44 —— “定过的数”那一栏不再因为标签里的数字（比如版本号 4.5）判红、让整回呼吸停掉；引号里的原话照旧逐字核。
 >
 > 上一版 0.2.43 —— 归档卷编目录那一步不再被安全闸连着拦：①重写的纸条不再把上一回的回话贴回去；②回话里的 thinking 标签先剥掉再核；③几回都被拦就只为这一步换个模型试一回。
 >
@@ -147,6 +149,9 @@ claude plugin install volume-breath@volume-breath-local
 | `fallback_hard_tokens` | 自动 | 用量到这儿就不等了；缺省 = 兜底线到窗口顶的三成处 |
 | `fail_cmd` | 不开 | 呼吸没成时跑的命令（列表，`{text}` `{why}` `{label}` 会替换） |
 | `fail_cmd_gap_s` | 3600 | 同一会话多久内只跑一次 `fail_cmd` |
+| `reach_start_cmd` | 不开 | 开始呼吸那一刻跑一次（比如发短信） |
+| `reach_call_cmd` | 不开 | 不等对方就往下走之前，对方一句没回就跑一次（比如打电话） |
+| `reach_call_after_s` | 240 | 起呼吸后至少过这么久才跑电话那条（快到硬顶不等） |
 | `archive_threshold` 等 | 见 `lib/config.py` | 归档门槛、日界/换话题间隔、字数上限、重试等，全部可调 |
 
 用 200K 窗口的人（估值，请按你自己窗里实际撞墙的数调）：Claude Code 的墙大约在窗口的九成二上下（窗口减去给输出留的那一截；我们在一个 262144 的窗上实测在 243061 撞墙），所以 200K 窗建议开始线 `trigger_tokens` 约 15–16 万（取 160000 即窗口八成）、兜底 `fallback_tokens` 和 `force_tokens` 不超过 17.6 万（176000，窗口八成八，给写卷期间的涨幅留出余量）、`keep_raw` 约 60000；千万别把兜底配到窗口的九成，可能还没到线就先撞墙。这组数来自我们在复制件上的实测（我们自己的呼吸流程：17 万开始能接回、背书 8/8；18.5 万开始也能接回，但写卷期间涨到约 19.6 万就说不了话），插件原版在 200K 窗上没单独测过，请先在复制件上试一回再定。1M 窗用缺省的 88 万 / 90 万，离墙有好几万的余量。
@@ -317,7 +322,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.44):** A digit in a label of the "numbers they set" column no longer stops a whole breath; quotes are still matched verbatim.
+**Recent update (0.2.45):** Optional `reach_start_cmd` (runs as a breath starts) and `reach_call_cmd` (runs once before the breath proceeds without you, if you have not replied), so a breath that hits the line quickly no longer skips contacting you. Both off by default.
+
+**0.2.44:** A digit in a label of the "numbers they set" column no longer stops a whole breath; quotes are still matched verbatim.
 
 **0.2.43:** The table-of-contents step for archived volumes no longer gets blocked repeatedly: the retry prompt no longer quotes the rejected reply, thinking tags are stripped before checking, and a blocked step is tried once on another model (`idx_fallback_model`).
 
