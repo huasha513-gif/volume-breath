@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 import config as cfgmod  # noqa: E402
 import vb_load  # noqa: E402
 import vb_claude  # noqa: E402
+import vb_purge  # noqa: E402
 
 
 def _boot_core():
@@ -285,6 +286,7 @@ class Engine(Run):
                 self.log(f"本周期第 {self.cyc['n']} 回呼吸(整理好了记号 {self.cyc['todo_done_at']}, 核账兵交回记号 {self.cyc['audit_back_at']})")
             self.clear_old_signals()
             self.pick_claude()
+            self.purge_texts()
             self.backup()
             self.plan()
             # 0.2.10: 开始纸条在起笔写卷之前就排进队(写卷一开头就失败也照发, 窗不会只收到"建账本"那句就没下文)
@@ -314,6 +316,32 @@ class Engine(Run):
         except Exception as e:
             self.fail(f"脚本出错 {type(e).__name__}: {e}")
             raise
+
+    def purge_texts(self):
+        """0.2.45: 剔除名单里带 texts 的句子, 开工第一步(备份之前)从会话文件、卷册、本会话各回的备份里抹掉, 指纹重封."""
+        try:
+            texts, short = vb_purge.load_texts(self.drop_list_path())
+            if short:
+                self.log(f"剔除名单里有 {len(short)} 句太短(不到 {vb_purge.MIN_CHARS} 字)或不是字, 没按它抹")
+            done_path = os.path.join(state_dir(), self.sid + ".purged.json")
+            texts, done = vb_purge.pending(texts, done_path)
+            if not texts:
+                return
+            roots = vb_purge.runs_of(self.args.backup_root, self.sid)
+            roots.append(self.cfg.get("audit_root") or os.path.join(cfgmod.data_dir(), "audit"))      # 核账兵工地里也拷着会话
+            r = vb_purge.purge(texts, self.path, self.vols.dir, roots, core.parse_volume)
+            self.vols = core.Volumes(self.args.volumes_root, self.key)      # 改过字了, 卷册重读
+            self.entries = [dict(e) for e in self.vols.entries]
+            self.landmarks_text = self.vols.landmarks()
+            self.log(f"抹掉 {len(texts)} 句: 动了 {r['files']} 个文件 {r['hits']} 处, 重封指纹 {r['resealed']} 项"
+                     + (f"; 写不了的 {len(r['failed'])} 个: {r['failed'][:3]}" if r["failed"] else ""))
+            if r["failed"]:
+                self.detour("抹除没抹全", f"{len(r['failed'])} 个文件写不了, 下回再抹", need=True)
+            else:
+                vb_purge.mark_done(texts, done, done_path)
+        except Exception as ex:
+            self.log(f"抹除出错 {type(ex).__name__}: {ex}(不拦呼吸, 下回再抹)")
+            self.detour("抹除没抹全", f"{type(ex).__name__}: {ex}", need=True)
 
     def pick_claude(self):
         """0.2.41: 开局定好用哪个 claude 程序(写卷、核账兵、背书考同一个), 记进 run.log."""

@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.45）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.46）
 
-> **最近更新**：0.2.45 —— 可以让呼吸**一开始就先告诉你**（`reach_start_cmd`），并在**不等你就往下走之前打一通电话**（`reach_call_cmd`），撞线再快也不会跳过。两个缺省都不开。
+> **最近更新**：0.2.46 —— 剔除名单可以直接写**要忘掉的句子**：下一回呼吸时从会话、回忆卷、回忆块和备份里一起抹掉（只认一字不差的；换了说法的抹不到）。
+>
+> 上一版 0.2.45 —— 可以让呼吸**一开始就先告诉你**（`reach_start_cmd`），并在**不等你就往下走之前打一通电话**（`reach_call_cmd`），撞线再快也不会跳过。两个缺省都不开。
 >
 > 上一版 0.2.44 —— “定过的数”那一栏不再因为标签里的数字（比如版本号 4.5）判红、让整回呼吸停掉；引号里的原话照旧逐字核。
 >
@@ -322,7 +324,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.45):** Optional `reach_start_cmd` (runs as a breath starts) and `reach_call_cmd` (runs once before the breath proceeds without you, if you have not replied), so a breath that hits the line quickly no longer skips contacting you. Both off by default.
+**Recent update (0.2.46):** The drop list now accepts sentences: at the next breath they are blanked from the session file, recall volumes, recall block and backups (verbatim matches only).
+
+**0.2.45:** Optional `reach_start_cmd` (runs as a breath starts) and `reach_call_cmd` (runs once before the breath proceeds without you, if you have not replied), so a breath that hits the line quickly no longer skips contacting you. Both off by default.
 
 **0.2.44:** A digit in a label of the "numbers they set" column no longer stops a whole breath; quotes are still matched verbatim.
 

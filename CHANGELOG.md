@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.46（2026-12-26，让窗真的忘掉一句话）
+
+以前在页面上删一句，只是页面上看不见了，那个窗的会话、回忆和备份里都还在。
+
+- 剔除名单（`state/drop_list_<会话号>.json`）现在可以直接写句子：`{"drop": [], "texts": ["要忘掉的那句话"]}`。
+- **下一回呼吸开工时**，这些句子从会话文件、回忆卷、归档的摘录和目录、情感地标、回忆块、这个会话的整份备份、核账用的副本里一起抹掉（按原长度盖成 `*`，行的位置不动），改过字的卷和回忆块指纹重封。
+- 做不到的，照实说：只认一字不差的句子（4 字以上），回忆里换了说法转述的还在；要到下一回呼吸才生效。
+- 不写 `texts` 就跟以前一模一样。单测 `tests/test_purge_1226.py`。
+
+**English:** the drop list now also takes sentences (`"texts"`). At the start of the next breath they are blanked (same byte length, so no line moves) in the session file, recall volumes, recall block, this session's full backups and audit copies, and the volume checksums are resealed. Verbatim matches only; paraphrases stay.
+
 ## 0.2.45（2026-12-26，开始呼吸就先告诉你，不等你之前打一通电话）
 
 出过的事：一回呼吸开始才 5 分钟就撞到了兜底线，“15/30 分钟没回才找你”那段整个没走到，对方一条短信、一通电话都没收到，它就接回了。
