@@ -169,11 +169,15 @@ class File(unittest.TestCase):
         self.assertEqual(r["status"], "failed", r)
         self.assertEqual(self.read(p), OUTSIDER)
 
-    def test_header_only_auto_book_untouched(self):
+    def test_header_only_book_gets_empty_rolling_section(self):
         import vb_audit
         p = self.book(vb_audit.TODO_HEAD)
-        self.assertEqual(M.migrate_book(p, TODAY)["status"], "empty")
-        self.assertEqual(self.read(p), vb_audit.TODO_HEAD)
+        self.assertEqual(M.migrate_book(p, TODAY)["status"], "ok")        # 0.2.47: 空本也升
+        new = self.read(p)
+        self.assertTrue(new.startswith(vb_audit.TODO_HEAD.rstrip("\n")))     # 原文一字不动
+        self.assertIn("滚动单", new)
+        self.assertEqual(M.migrate_book(p, TODAY)["status"], "new")
+        self.assertEqual(M.migrate_book(self.book(""), TODAY)["status"], "empty")
 
     def engine(self, book, **cfg):
         e = engine.Engine.__new__(engine.Engine)

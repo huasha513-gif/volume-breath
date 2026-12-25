@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.47（2026-12-26，接回不再干等到撞墙；待办卡由程序发；空待办本也能出卡）
+
+- **接回前等窗说完有了硬顶**：出过一回窗一轮接一轮地说，接回从写好等了好几分钟、用量顶到快撞墙。现在等满 `graft_wait_max_s`（缺省 180 秒）或用量到 `graft_hard_tokens`（缺省窗口的 92%），就递一句“停一下，我要接回了”，这一轮一收立刻接回。
+- **待办卡由程序发**：新配置 `todo_card_cmd`（缺省不开）。窗报“整理好了”、核账交回后（没报就在接回前），程序自己把待办表发给对方，窗贴不贴都有；纸条同时告诉窗不用再整张贴。
+- **只有抬头的空待办本也会升成滚动单**（原文一字不动，后面补一节空单子）；单子空着时照实出一张“眼下没有没办的事”。
+- 过兜底线时对方其实回过话的，纸条照实写“回过话”，不再写“对方还没回”。
+- 单测 `tests/test_wait_card_1226.py`。
+
+**English:** waiting for an idle window before grafting now has a ceiling (`graft_wait_max_s`, `graft_hard_tokens`): a "please stop, grafting now" note is delivered and the graft follows at the end of that turn. New optional `todo_card_cmd` sends the todo table to the other party itself. Header-only todo books are upgraded to the rolling list too. The fallback note no longer says you have not replied when you have.
+
 ## 0.2.46（2026-12-26，让窗真的忘掉一句话）
 
 以前在页面上删一句，只是页面上看不见了，那个窗的会话、回忆和备份里都还在。

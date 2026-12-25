@@ -285,6 +285,7 @@ class Engine(Run):
             if self.cyc["n"] > 1:
                 self.log(f"本周期第 {self.cyc['n']} 回呼吸(整理好了记号 {self.cyc['todo_done_at']}, 核账兵交回记号 {self.cyc['audit_back_at']})")
             self.clear_old_signals()
+            vb_notes.CARD = bool(self.cfg.get("todo_card_cmd"))
             self.pick_claude()
             self.purge_texts()
             self.backup()
@@ -368,6 +369,30 @@ class Engine(Run):
             self.log(f"找对方: {name} rc={r.returncode} {(r.stdout or r.stderr).strip()[-200:]}")
         except Exception as ex:
             self.log(f"找对方: {name}没跑成 {type(ex).__name__}: {ex}(不拦呼吸)")
+
+    def send_todo_card(self):
+        """0.2.47: 待办表由程序发给对方(窗贴不贴都有); 一回呼吸一次; 出错只记日志."""
+        cmd = self.cfg.get("todo_card_cmd")
+        if not cmd or getattr(self, "_carded", False):
+            return
+        self._carded = True
+        try:
+            tool = os.path.join(os.path.dirname(HERE), "bin", "breath")
+            r = subprocess.run([sys.executable, tool, "todo-view", "--session", self.sid, "--no-remind"], capture_output=True, text=True,
+                               errors="replace", timeout=60, env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+            table = (r.stdout or "").strip()
+            if r.returncode != 0 or "|" not in table:
+                self.log(f"待办卡: 表没排出来(rc={r.returncode}): {(r.stderr or table)[-160:]}")
+                return
+            p = os.path.join(self.dir, "todo_card.md")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(table + "\n")
+            label = self.cfg.get("notify_label") or self.sid[:8]
+            s = subprocess.run([str(c).replace("{file}", p).replace("{label}", label) for c in cmd], capture_output=True, text=True,
+                               errors="replace", timeout=60, env={**os.environ, "VOLUME_BREATH_INNER": "1"})
+            self.log(f"待办卡: 发给对方 rc={s.returncode} {(s.stdout or s.stderr).strip()[-160:]}")
+        except Exception as ex:
+            self.log(f"待办卡没发出去 {type(ex).__name__}: {ex}(不拦呼吸)")
 
     def reach_start(self):
         if not self.cfg.get("reach_start_cmd"):
@@ -803,6 +828,11 @@ class Engine(Run):
                     return
                 call()
             self.fb_noted = True
+            spoke = self.hw.last_since(self.started) if getattr(self, "hw", None) else None
+            if spoke is not None and not getattr(self, "_late", None):       # 0.2.47: 她回过话就别写"她还没回"
+                self.outbox.put(vb_notes.render("fallback_replied", None, tokens=use, mins=max(1, int((now - spoke) // 60)), ready=self.tool_cmd("ready")))
+                self.log(f"用量 {use} 到了兜底线 {fb}; 对方回过话: 递兜底纸条(照实写)")
+                return
             if getattr(self, "_late", None) and self.hw.last_since(self.started) is not None:
                 self.log("叫窗找人以后对方回话了: 不递兜底纸条")
                 return
@@ -865,6 +895,8 @@ class Engine(Run):
             hold = self.audit_hold()
             now = time.time()
             rel = self.released()
+            if not hold and getattr(self, "cfg", {}).get("todo_card_cmd") and vb_flow.signal_valid(vb_audit.reported_at(self.sid), self.started):
+                self.send_todo_card()
             if not self.fork_ready and self.fork_done() is not None:
                 self.fork_ready = True
                 if self.auditor is not None:
@@ -875,6 +907,7 @@ class Engine(Run):
                 if not rel:
                     self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: Engine.memo_ready_due(self))
             if self.fork_ready and rel and not hold:
+                getattr(self, "send_todo_card", lambda: None)()
                 getattr(self, "call_her_once", lambda: None)()
                 self.log("回忆写好了、核账兵交回了、放行信号在, 往下走")
                 return
@@ -882,6 +915,7 @@ class Engine(Run):
             if self.fork_ready and fd is not None:
                 due, why = fd(now)
                 if due:
+                    getattr(self, "send_todo_card", lambda: None)()
                     getattr(self, "call_her_once", lambda: None)()
                     self.forced = why
                     self.st(forced=why, forced_at=now)
@@ -926,18 +960,36 @@ class Engine(Run):
 
     def wait_and_graft(self):
         self.outbox.put(self.graft_text("graft_soon", gap=self.gap_note(False)), tries=60, retry_s=5.0)
-        streak = 0
+        streak, t0, stop_sent, checked = 0, time.time(), False, 0.0
+        wait_max = float(self.cfg.get("graft_wait_max_s") or 0)
         while True:
             self.audit_hold()
+            if not stop_sent and time.time() - checked >= 3:
+                checked = time.time()
+                use = last_usage(self.path) or 0
+                hard = int(self.cfg.get("graft_hard_tokens") or 0.92 * int(self.cfg.get("window_tokens") or int(self.cfg.get("trigger_tokens") or 0) / 0.88))
+                if (wait_max and checked - t0 >= wait_max) or (hard and use >= hard):
+                    stop_sent = True
+                    self.log(f"等窗说完到顶了(等了 {checked - t0:.0f}s, 用量 {use}, 硬顶 {hard}): 叫它停一下, 这一轮一收立刻接回")
+                    self.detour("接回硬顶", f"窗一直在说话, 等了 {checked - t0:.0f}s / 用量 {use}: 递了停一下", need=True)
+                    self.outbox.put(vb_notes.render("graft_stop", None), tries=1)
             if self.outbox.pending():
-                time.sleep(1.5)
-                continue
+                self.outbox.flush()
+                if not stop_sent:
+                    time.sleep(1.5)
+                    continue
             if self.window_compacted():
                 raise Stop("写卷期间窗自己压过一次(出现了新的分界线), 这回不接")
             if not self.pane_alive():
                 raise Stop("这个窗没了(tmux 窗格不在), 这回不接")
             ok, s = idle_clean(self.pane)
             streak = streak + 1 if ok else 0
+            if stop_sent and streak >= 2:       # 到顶了: 不再要求会话文件静很久, 屏上这一轮收了就接
+                time.sleep(float(self.cfg.get("grace_s") or 0))
+                if idle_clean(self.pane)[0]:
+                    break
+                streak = 0
+                continue
             if streak >= 2:
                 if self.settled():
                     break

@@ -21,6 +21,8 @@ KINDS = {
     "forced_back": "撞线/撞墙被直接接回的, 接回后附在【呼吸·完成】前面(提醒窗第一句先自己跟对方说一声)",
     "fail": "这回停了",
     "fallback": "过了兜底线、人还没放行",
+    "graft_stop": "0.2.47 等窗说完等到顶了: 叫它停一下",
+    "fallback_replied": "0.2.47 过了兜底线但对方回过话: 照实写",
     "reach_late": "0.2.41 一上来就过了兜底线、还没找过人: 先叫窗去找, 等几分钟再兜底",
     "reach1": "找人第一步(报整理好了后 15 分钟对方没说话)",
     "reach2": "找人第二步(再 15 分钟; 能打电话就打电话)",
@@ -41,8 +43,10 @@ KINDS = {
     "health_usage": "0.2.25 体检: 接回后头一次真请求的用量比估的多太多或超过目标上限(窗回了话才量得到, 另递一张)",
     "unverified": "接回了但没核到用量降",
 }
-ONE_LINE = ("forced_back", "reach_late", "reach1", "reach2", "reach_ask", "fail", "todo_remind", "todo_spawned", "books_busy", "gap", "unverified", "fallback")
+ONE_LINE = ("forced_back", "reach_late", "graft_stop", "fallback_replied", "reach1", "reach2", "reach_ask", "fail", "todo_remind", "todo_spawned", "books_busy", "gap", "unverified", "fallback")
 ONE_LINE_MAX = 120
+CARD = False    # 0.2.47: 配了 todo_card_cmd(表由程序发给对方)
+CARD_LINE = "（整张待办表程序会自己发到对方页面，你不用整张贴，只指要说的那几行。）"
 HUMAN = None   # 0.2.13: 配置 human_label; 纸条文案里的"对方"填完数后换成它(None/"对方" = 不换)
 DEFAULT_HUMAN = "对方"
 
@@ -71,7 +75,10 @@ def template(kind, notes_dir=None):
 
 def render(kind, notes_dir=None, **kw):
     """填好数的纸条正文(没给的占位原样留着, 好一眼看出漏填). 配了称呼(HUMAN)的, 文案里的"对方"换成它."""
-    text = template(kind, notes_dir).format_map(_Keep(kw))
+    raw = template(kind, notes_dir)
+    text = raw.format_map(_Keep(kw))
+    if CARD and "{view}" in raw:
+        text += "\n" + CARD_LINE
     if HUMAN and HUMAN != DEFAULT_HUMAN:
         text = text.replace(DEFAULT_HUMAN, HUMAN)
     return text

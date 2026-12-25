@@ -242,6 +242,14 @@ def anchor(body, lines):
     return piece[:n].rstrip()
 
 
+def empty_rolling(text, day):
+    out = [text.rstrip("\n"), "", f"## 🔁 滚动单（{day} 空本子补上的一节；每件没办的只占一行，固定编号，同一件不重复记）", "",
+           "> 出表：breath todo-view；办掉/定期限/作废：breath todo-roll mark。新的一件从 T-0001 起编号，写进下面的表里。", ""]
+    for head in ("### ① 做到一半", "### ② 这一周（一周内有动静）", "### ③ 一到两周没动", "### ④ 两周以上没动"):
+        out += [head, "", "（眼下没有）", ""]
+    return "\n".join(out)
+
+
 def build(text, today=None):
     """老本子 → (新本子全文, 对账 dict). 不碰磁盘. 对不上抛 Refused."""
     today = today or datetime.date.today()
@@ -251,7 +259,10 @@ def build(text, today=None):
     if not items:
         if prose:
             raise Refused("认不出一条一条的待办(要列表、勾选框、编号或表格行)")
-        return None, {"items": [], "cards": [], "skipped": [], "prose": []}
+        info = {"items": [], "cards": [], "skipped": [], "prose": []}
+        if not text_n.strip():
+            return None, info
+        return empty_rolling(text_n, day), info       # 0.2.47: 只有抬头的空本也补一节空滚动单, 原文一字不动
     cards, skipped = [], []
     for it in items:
         why = skip_reason(it)

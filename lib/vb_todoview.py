@@ -447,7 +447,10 @@ def main(argv=None):
         except Exception:
             pass
     if not out:
-        print("这个窗的待办本里没有“滚动单”，没有可排的。")
+        if any(l.startswith("#") and "滚动单" in l for l in text.split("\n")):      # 0.2.47: 单子在、只是空的
+            print("| 待办 |\n|---|\n| 眼下没有没办的事（滚动单是空的） |")
+        else:
+            print("这个窗的待办本里没有“滚动单”，没有可排的。")
         return 0
     sys.stdout.write(out)
     return 0
