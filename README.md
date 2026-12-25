@@ -4,9 +4,11 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.47）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.48）
 
-> **最近更新**：0.2.47 —— ①接回不再因为窗一直说话干等到快撞墙（等到顶就叫它停一下、立刻接回）。②待办卡可以由程序自己发给你（`todo_card_cmd`）。③空待办本也能出卡。④你回过话时纸条不再写“还没回”。
+> **最近更新**：0.2.48 —— 待办卡在窗报“整理好了”时立刻发给你，不再等核账查完。
+>
+> 上一版 0.2.47 —— ①接回不再因为窗一直说话干等到快撞墙（等到顶就叫它停一下、立刻接回）。②待办卡可以由程序自己发给你（`todo_card_cmd`）。③空待办本也能出卡。④你回过话时纸条不再写“还没回”。
 >
 > 上一版 0.2.46 —— 剔除名单可以直接写**要忘掉的句子**：下一回呼吸时从会话、回忆卷、回忆块和备份里一起抹掉（只认一字不差的；换了说法的抹不到）。
 >
@@ -329,7 +331,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.47):** Grafting no longer waits forever on a window that keeps talking; optional `todo_card_cmd` sends the todo table itself; empty todo books get a rolling list; the fallback note no longer claims you have not replied when you have.
+**Recent update (0.2.48):** The todo card is sent as soon as the window reports the list tidied, without waiting for the audit.
+
+**0.2.47:** Grafting no longer waits forever on a window that keeps talking; optional `todo_card_cmd` sends the todo table itself; empty todo books get a rolling list; the fallback note no longer claims you have not replied when you have.
 
 **0.2.46:** The drop list now accepts sentences: at the next breath they are blanked from the session file, recall volumes, recall block and backups (verbatim matches only).
 

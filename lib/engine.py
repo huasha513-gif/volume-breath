@@ -895,7 +895,7 @@ class Engine(Run):
             hold = self.audit_hold()
             now = time.time()
             rel = self.released()
-            if not hold and getattr(self, "cfg", {}).get("todo_card_cmd") and vb_flow.signal_valid(vb_audit.reported_at(self.sid), self.started):
+            if getattr(self, "cfg", {}).get("todo_card_cmd") and vb_flow.signal_valid(vb_audit.reported_at(self.sid), self.started):
                 self.send_todo_card()
             if not self.fork_ready and self.fork_done() is not None:
                 self.fork_ready = True

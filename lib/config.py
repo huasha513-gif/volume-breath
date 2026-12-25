@@ -22,7 +22,7 @@ DEFAULTS = {
                       "~/.local/opt/cc/*/node_modules/.bin/claude", "~/.npm-global/bin/claude", "~/.nvm/versions/node/*/bin/claude"],   # 0.2.41: claude_bin 没指定时, 除 PATH 外还到这些地方找, 取版本最高的; 可以换成自己的
     "fallback_reach_wait_s": 300,    # 0.2.41: 一上来就过了兜底线、还一次没找过人: 先递纸条叫窗去找, 等这么多秒再走兜底; 0 = 不等(老样子)
     "fallback_hard_tokens": None,    # 0.2.41: 用量到这儿就不等了直接兜底; None = 兜底线到窗口顶之间的三成处(force_tokens 配得比兜底线高时取两者里低的)
-    "todo_card_cmd": None,           # 0.2.47: 窗报"整理好了"后(没报就在接回前), 程序自己把待办表发给对方: 命令列表, "{file}" = 表的文件, "{label}" = 会话称呼; None = 不发(靠窗自己贴)
+    "todo_card_cmd": None,           # 0.2.48: 窗一报"整理好了"就发(不等核账兵; 没报就在接回前), 程序自己把待办表发给对方: 命令列表, "{file}" = 表的文件, "{label}" = 会话称呼; None = 不发(靠窗自己贴)
     "graft_wait_max_s": 180,         # 0.2.47: 放行后等窗说完最多等这么久; 到了就递一句"停一下"、这一轮一收立刻接回; 0 = 不设(一直等静下来)
     "graft_hard_tokens": None,       # 0.2.47: 用量到这儿也立刻走上面那条; None = 窗口的 92%
     "reach_start_cmd": None,         # 0.2.45: 开始呼吸那一刻就跑的命令(列表; "{label}" = 会话称呼), 用来先告诉对方一声(比如发短信); None = 不跑(缺省)

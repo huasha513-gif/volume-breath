@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.48（2026-12-26，待办卡早点出）
+
+0.2.47 的待办卡要等核账查完才发，窗早就报了“整理好了”，对方页面上却半天没有卡。现在：**窗一报“整理好了”就发**，不等核账；核账后补进去的那几行照旧另外单独指给对方。一回呼吸仍只发一张。
+
+**English:** the todo card (`todo_card_cmd`) is now sent as soon as the window reports the list tidied, without waiting for the audit to finish.
+
 ## 0.2.47（2026-12-26，接回不再干等到撞墙；待办卡由程序发；空待办本也能出卡）
 
 - **接回前等窗说完有了硬顶**：出过一回窗一轮接一轮地说，接回从写好等了好几分钟、用量顶到快撞墙。现在等满 `graft_wait_max_s`（缺省 180 秒）或用量到 `graft_hard_tokens`（缺省窗口的 92%），就递一句“停一下，我要接回了”，这一轮一收立刻接回。
