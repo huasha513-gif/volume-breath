@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.56（2026-12-27，写回忆期间不撞墙）
+
+毛病：一个 24 万墙的窗，21 万开始呼吸，写回忆到能接回用了十五分钟（写卷七分钟，后面归档、情感地标、周记又是八分钟），这期间对方一直在聊，又长了三万多，先撞了 Claude Code 的墙：窗说不了话，对方说"接吧"它也收不到。200K 窗口的人都会碰上。
+
+怎么修的：
+- `defer_extras`（缺省开）：情感地标（重挑、这回归档卷挑的那几行）、周记、月/季/年记挪到接回以后在后台补，补完单独落盘（地标改了，卷册里记的地标指纹一起换，下回呼吸核得上）。接回只等新卷写好、核对过、归档。补的期间不会再起一回呼吸。
+- `trigger_auto_reserve`（缺省开）：开始线 = min(`trigger_tokens`, 墙（约窗口×0.92）− 上回"开始到接回又长了多少"×1.5)，最多留窗口三成；没配 `window_tokens` 时窗口按 `trigger_tokens`/0.88 算；第一回没量过照原数。1M 窗缺省几乎不动。
+- 卷还没写好窗就撞墙：发一声通知（`notify_cmd`，步骤名"撞墙"）、记岔路账，卷一写好不等放行直接接回（强制接回本来就有，现在等的时间短了）。
+
+**English:** a 240K-wall window that started breathing at 210K hit the wall while the volume was still being written (15 minutes, half of it landmarks/weekly roll-ups). Landmarks and roll-ups now run after the graft (`defer_extras`), the trigger line moves earlier from measured growth (`trigger_auto_reserve`), and hitting the wall before the volume is ready sends a notification and grafts as soon as it is written.
+
 ## 0.2.55（2026-12-26，打 /resume 那一下窗里又写了东西也能接上）
 
 接回的两行写进会话以后、打 `/resume` 那一下，窗里要是正好又写了新记录，以前判失败；删不回时会话里已经带着这回接回、卷册却没记，下回呼吸必停。现在等这一轮收了重打（最多三次）；实在打不进去，卷册照样记上，提示在窗里敲一次 `/resume` 即可生效。

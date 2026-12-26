@@ -4,9 +4,9 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.55）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.56）
 
-> **最近更新**：0.2.55 —— 打 `/resume` 那一下窗里又写了东西，不再判失败、也不会漏记卷册。
+> **最近更新**：0.2.56 —— 治"写回忆期间撞墙"：情感地标、周记、月记挪到接回以后补，接回只等新卷；开始线按窗口和上回实测增长自动往前挪；卷还没写好就撞墙，先发一声通知、写好立刻自己接回。200K 小窗也不会在写回忆时顶到墙。
 > 0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
 > 0.2.53 —— 接回那几秒从别处递进来的话不再粘进 `/resume`（以前话会被吞、接回失败）。
 > 0.2.52 —— 接回等窗说完的硬顶从窗口的 92% 降到 90%。
@@ -118,6 +118,8 @@ claude plugin install volume-breath@volume-breath-local
 | `fallback_tokens` | 900000 | 兜底线：用量到这儿、还没放行，再递一张兜底纸条叫窗把待办自己捋全、没问题就放行；0 = 不发 |
 | `force_tokens` | 同 `fallback_tokens` | 0.2.11 强制线：回忆写好以后用量到这儿，或窗里出现 `Context limit reached`（撞墙了，窗说不了话也放不了行），就不再等放行和核账兵，直接接回；核账兵照跑，交回后照递给窗。0 = 不按用量强制，只看撞墙 |
 | `keep_raw` | 300000 | 切点之后保留多少 token 的原话（估值） |
+| `defer_extras` | true | 0.2.56：情感地标（重挑、这回归档卷挑的那几行）、周记、月/季/年记挪到接回以后在后台补，写进卷册、下回呼吸起用上；接回只等新卷写好、核对过、归档。实测这几步在小模型上要五六分钟，挪走以后写回忆期间少长一大截。false = 老样子 |
+| `trigger_auto_reserve` | true | 0.2.56：开始线自动往前挪：墙（约窗口×0.92）减去"上回开始到接回又长了多少"×1.5（最多留窗口三成），比 `trigger_tokens` 低才用它；还没量过就照 `trigger_tokens`。1M 窗缺省几乎不动，200K 窗会提前开。false = 只认 `trigger_tokens` |
 | `reach_text_s` / `reach_call_s` | 900 / 900 | 找人两步：窗报了"整理好了"（没配核账兵的从开始纸条算）后，对方这么多秒没在会话里说话递第一张纸条；再这么多秒再递第二张。程序只递纸条，不发短信不打电话 |
 | `note_via_hook` / `note_hook_stop` / `note_hook_ttl_s` | true / "context" / 1800 | 0.2.31 加、0.2.32 起缺省开：纸条递不进输入框（窗在忙、框里有草稿）时，不再试满次数就放过，而是放进待递队列（`<数据目录>/state/<会话号>.mailbox/`），下一次钩子醒来——每个工具之后（PostToolUse）、对方下一句话（UserPromptSubmit）、一轮结束（Stop）——把它当 `additionalContext` 带进模型那一轮，屏上同时说一句【呼吸·补递】。窗空闲时仍是老路（往输入框打字），两条路同一张纸条只递一回。`note_hook_stop`：`"context"` = Stop 钩子用 `hookSpecificOutput.additionalContext`（新版 CC，不当错误显示）；`"block"` = `decision:block`+`reason`（老版 CC 也认，屏上显示成钩子拦截）；`"off"` = 一轮结束时不带。`note_hook_ttl_s`：队里的纸条最多等这么久，过了作废（移进 `expired/`，不删）。`note_via_hook: false` = 完全退回老样子 |
 | `token_estimator` | "cjk" | 0.2.32 起缺省 `"cjk"`（0.2.31 加）：回忆块/新卷怎么估 token。`"flat"` = 老样子字数×0.8；`"cjk"` = 按字符种类折（汉字 1.28、英数 0.37、ASCII 标点 0.88、空白 0、其他 4.0），实测回忆块误差 <1%。同时管归档门槛里"现役卷合计"的估法 |
@@ -175,6 +177,8 @@ claude plugin install volume-breath@volume-breath-local
 | `archive_threshold` 等 | 见 `lib/config.py` | 归档门槛、日界/换话题间隔、字数上限、重试等，全部可调 |
 
 用 200K 窗口的人（估值，请按你自己窗里实际撞墙的数调）：Claude Code 的墙大约在窗口的九成二上下（窗口减去给输出留的那一截；我们在一个 262144 的窗上实测在 243061 撞墙），所以 200K 窗建议开始线 `trigger_tokens` 约 15–16 万（取 160000 即窗口八成）、兜底 `fallback_tokens` 和 `force_tokens` 不超过 17.6 万（176000，窗口八成八，给写卷期间的涨幅留出余量）、`keep_raw` 约 60000；千万别把兜底配到窗口的九成，可能还没到线就先撞墙。这组数来自我们在复制件上的实测（我们自己的呼吸流程：17 万开始能接回、背书 8/8；18.5 万开始也能接回，但写卷期间涨到约 19.6 万就说不了话），插件原版在 200K 窗上没单独测过，请先在复制件上试一回再定。1M 窗用缺省的 88 万 / 90 万，离墙有好几万的余量。
+
+0.2.56 起写回忆期间撞墙这件事插件自己兜三层：①不影响接回内容的几步（情感地标、周记、月记）挪到接回以后补，接回只等新卷，等的时间短了一半以上；②开始线按上回实测"写回忆期间又长了多少"自动往前挪（`trigger_auto_reserve`，第一回没量过照你配的数）；③卷还没写好窗就撞墙（屏上出现 `Context limit reached`），发一声通知（配了 `notify_cmd` 的话）告诉对方窗这会儿说不了话，卷一写好不等放行直接接回。你配的开始线仍建议照上面留足余量。
 
 ## 接回瘦身（未发版，`stub_tool_results`，缺省关）
 
@@ -342,7 +346,7 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.55):** A write landing while `/resume` is typed no longer fails the graft or leaves the volumes unrecorded.
+**Recent update (0.2.56):** Fixes "hitting the context wall while the recall volume is being written": landmarks and weekly/monthly roll-ups now run after the graft, the trigger line moves earlier automatically based on window size and measured growth, and if the window hits the wall before the volume is ready you get a notification and the graft happens as soon as it is written. Safe for 200K windows.
 
 **Earlier (0.2.54):** Typing during a graft no longer corrupts `/resume`; an unsent draft in the box is cleared.
 

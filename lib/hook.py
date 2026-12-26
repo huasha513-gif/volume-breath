@@ -138,8 +138,8 @@ def check_stale(sid, st):
     return st
 
 
-def start_message(use, cfg):
-    return (f"【呼吸·开始】用量 {use} 到了触发线 {cfg['trigger_tokens']}，后台开始写回忆；写好、待办对完、对方明说可以接了并放行之后，"
+def start_message(use, cfg, line=None):
+    return (f"【呼吸·开始】用量 {use} 到了触发线 {line or cfg['trigger_tokens']}，后台开始写回忆；写好、待办对完、对方明说可以接了并放行之后，"
             "窗空闲时才接回。")
 
 
@@ -207,7 +207,10 @@ def sentinel(ev, d):
             quiet = float(cfg.get("post_graft_quiet_s") or 0)
             if ph == "done" and quiet and time.time() - float(st.get("grafted_at") or 0) < quiet:
                 use = None        # 0.2.10: 刚接回的这几分钟里不再触发同一窗(接回后用量还在触发线附近也不会连环呼吸); 过了这段才重新看
-            if use is not None and use >= cfg["trigger_tokens"]:
+            line, why = cfg["trigger_tokens"], ""
+            if use is not None and use >= eng.auto_floor(cfg):
+                line, why = eng.auto_trigger(cfg, (sid, lambda: eng.door_key_of(cfg, pane, path)))
+            if use is not None and use >= line and not eng.extras_busy(st):
                 first_time = not os.path.exists(os.path.join(cfgmod.data_dir(), "volumes", sid, "index.jsonl"))
                 n_old = legacy_compactions(path) if first_time else 0
                 if n_old and not st.get("legacy_noted"):
@@ -216,7 +219,7 @@ def sentinel(ev, d):
                                 "不丢，新卷接着写；整个会话从头重新分卷这版没做。"
                                 "不用做什么，已开始。")
                 spawn_worker(sid, path, cwd, pane)
-                msgs.append(start_message(use, cfg))
+                msgs.append(start_message(use, cfg, line))
     extra = None
     try:
         extra, shown = take_mail(ev, d, cfg, st)

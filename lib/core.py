@@ -1085,6 +1085,21 @@ class Volumes:
         os.replace(self.meta_path + ".tmp", self.meta_path)
         self.entries, self.meta = entries, meta
 
+    def commit_extra(self, files, log, meta_extra=None):
+        """0.2.56: 接回以后补做的(情感地标、地标挤出账)单独落盘; 改了地标就把 last_block.json 里的地标指纹(重挑过的连挑法指纹)一起换掉, 下回呼吸核得上."""
+        for rel, text in files.items():
+            p = os.path.join(self.dir, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(p + ".tmp", p)
+        if "landmarks.md" in files and self.meta is not None:
+            self.meta = dict(self.meta, landmarks_sha256=sha256_text(files["landmarks.md"]), **(meta_extra or {}))
+            with open(self.meta_path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(self.meta, f, ensure_ascii=False, indent=1)
+            os.replace(self.meta_path + ".tmp", self.meta_path)
+        log(f"接回后补做的落盘: {', '.join(sorted(files))}")
+
 
 def toc_pick_lines(idx, k):
     """甲案: 一卷目录(idx 文本)最多留 k 行. 先留带 ★ 的行; ★ 多于 k 就在★行里按段号均匀取 k 行; ★ 不够 k 行再从没★的行里按段号均匀补;
@@ -3562,8 +3577,46 @@ class Run:
         self.todo_gap_check()
         self.plan_landmarks()
         self.plan_archive()
+        if self.defer_on():
+            self.log("周记、月/季/年记、这回归档卷的情感地标挪到接回以后补(defer_extras): 接回只等新卷")
+            return
         self.weekly_step()
         self.rollup_step()
+
+    def defer_on(self):
+        """0.2.56: 不影响接回内容对不对的几步(地标增量、周记、月季年记)挪到接回以后做; 试跑照老样子."""
+        return bool(getattr(self.args, "defer_extras", False)) and not getattr(self.args, "dry_run", False)
+
+    def run_deferred_extras(self):
+        """0.2.56: 接回以后在后台补: 这回归档卷挑地标 → 周记 → 月/季/年记; 改了的地标单独落盘. 出岔子只记账, 不碰已经接上的会话."""
+        t0 = time.time()
+        ov_rel = "archive/landmarks_overflow.md"
+        lm0, ov0 = self.landmarks_text, self.files.get(ov_rel)
+        if getattr(self, "lm_reseed_why", None) and not self.args.no_landmarks:
+            self.reseed_landmarks(self.lm_reseed_why)
+        pick = getattr(self, "lm_add_pick", None)
+        if pick and not self.reseeded and not self.args.no_landmarks:
+            have = self.lm_lines()
+            room = self.lm_add_room(have)
+            if room > 80:
+                try:
+                    self.add_landmarks(self.pick_landmarks(pick, have, room, "lm_add"))
+                except Blocked as ex:
+                    self.log(f"这回归档的卷没挑地标({ex}), 不拦")
+            else:
+                self.log(f"情感地标只剩 {room} 字, 这回归档的卷不挑地标")
+        self.weekly_step()
+        self.rollup_step()
+        changed = {}
+        if self.landmarks_text is not None and self.landmarks_text != lm0:
+            changed["landmarks.md"] = self.landmarks_text
+        if self.files.get(ov_rel) is not None and self.files.get(ov_rel) != ov0:
+            changed[ov_rel] = self.files[ov_rel]
+        if changed:
+            self.vols.commit_extra(changed, self.log, {"landmark_rule_sha256": self.landmark_rule_sha} if self.reseeded else None)
+        self.result["deferred_extras"] = {"secs": round(time.time() - t0, 1), "landmarks": "landmarks.md" in changed,
+                                          "weekly": self.result.get("weekly"), "rollup": self.result.get("rollup")}
+        self.log(f"接回后补做完了: 用时 {time.time() - t0:.0f}s" + ("(地标改了, 下回呼吸起摆进回忆块)" if "landmarks.md" in changed else ""))
 
     def write_body(self):
         """直调写一卷 → 程序核 → 不过照原话改(--fix-rounds 回) → 还不过就判红停 → 过了补来源标/沿用取代标记, 返回正文.
@@ -3860,6 +3913,12 @@ class Run:
                else "挑法改了(甜的和教训各一半)" if old_sha != self.landmark_rule_sha else None)
         if not why:
             return
+        if self.defer_on():      # 0.2.56: 重挑要调模型、一两分钟, 挪到接回以后
+            self.lm_reseed_why = why
+            return
+        self.reseed_landmarks(why)
+
+    def reseed_landmarks(self, why):
         vols = self.vols.active(self.entries) + self.vols.archived(self.entries)
         vols.sort(key=lambda e: (e["start_iso"], e["vol"]))
         room = int(self.lm_budget() * LANDMARK_SEED_SHARE)
@@ -4078,7 +4137,9 @@ class Run:
             self.files[keep_rel] = d["keep"]
             self.files[idx_rel] = d["idx"]
         slimmed = self.plan_slim()
-        if not self.reseeded and not self.args.no_landmarks:  # 这回重挑过的已经从全部卷里挑了, 不再加
+        if not self.reseeded and not self.args.no_landmarks and self.defer_on():
+            self.lm_add_pick = list(pick)     # 0.2.56: 从这回归档的卷挑地标挪到接回以后
+        elif not self.reseeded and not self.args.no_landmarks:  # 这回重挑过的已经从全部卷里挑了, 不再加
             have = self.lm_lines()
             room = self.lm_add_room(have)
             if room > 80:

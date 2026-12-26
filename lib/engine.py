@@ -173,7 +173,60 @@ def pid_alive(pid):
         return False
 
 
-NOT_IN_TMUX = "volume-breath 只在 tmux 里运行的 Claude Code 上工作；现在不在 tmux 里，不会呼吸。（开法：tmux new -s work，再在里面运行 claude）"
+def extras_busy(st):
+    """0.2.56: 上一回接回以后补做的(地标/周记)还在跑: 别再起一回呼吸, 两回会同时写卷册."""
+    return bool(st.get("extras_pid")) and pid_alive(st.get("extras_pid"))
+
+
+def door_key_of(cfg, pane, path):
+    """0.2.42/0.2.56: 窗的"门牌"(换了新会话号也认得): 配了 book_key 用它; 没配用 tmux 会话名+项目目录."""
+    k = os.environ.get("VOLUME_BREATH_BOOK_KEY") or (cfg or {}).get("book_key")
+    if not k and pane:
+        try:
+            name = (tmux("display-message", "-p", "-t", pane, "#{session_name}").stdout or "").strip()
+        except Exception:
+            name = ""
+        k = f"{name}@{os.path.basename(os.path.dirname(os.path.abspath(path)))}" if name and path else ""
+    return f"door_{re.sub(r'[^A-Za-z0-9_.@-]', '_', str(k))[-150:]}" if k else None
+
+
+AUTO_RESERVE_X = 1.5      # 写回忆期间实测长的量 × 这么多 = 墙到开始线至少留的
+AUTO_RESERVE_MAX = 0.30   # 最多留窗口的这么多
+WALL_FRACTION = 0.92      # Claude Code 的墙大约在窗口的九成二(窗口减去给输出留的那一截; 262144 的窗实测 243061 撞墙)
+
+
+def auto_floor(cfg):
+    """自动开始线最低挪到哪(窗口×70%); 用量还没到这儿, 钩子连量都不用量."""
+    t = int(cfg.get("trigger_tokens") or 0)
+    window = int(cfg.get("window_tokens") or t / 0.88)
+    return min(t, int(window * WALL_FRACTION) - int(window * AUTO_RESERVE_MAX))
+
+
+def auto_trigger(cfg, keys=()):
+    """0.2.56: 开始线按窗口和实测增长往前挪: 墙(窗口×0.92) - min(上回"开始到接回又长了多少"×1.5, 窗口×30%), 比 trigger_tokens 低才用它.
+    返回 (开始线, 一句为什么; 没挪就空). 没开开关 / 还没量过 = 原样 trigger_tokens."""
+    t = int(cfg.get("trigger_tokens") or 0)
+    if not t or not cfg.get("trigger_auto_reserve", False):
+        return t, ""
+    window = int(cfg.get("window_tokens") or t / 0.88)
+    grown = None
+    for key in keys:
+        key = key() if callable(key) else key
+        v = read_calib(key).get("grown") if key else None
+        if isinstance(v, (int, float)) and v > 0:
+            grown = int(v)
+            break
+    if not grown:
+        return t, ""
+    reserve = min(int(grown * AUTO_RESERVE_X), int(window * AUTO_RESERVE_MAX))
+    eff = int(window * WALL_FRACTION) - reserve
+    if eff >= t:
+        return t, ""
+    return eff, (f"开始线 {t} 往前挪到 {eff}: 窗口 {window}(墙约 {int(window * WALL_FRACTION)}), 上回写回忆期间又长了 {grown}, "
+                 f"按 {AUTO_RESERVE_X} 倍留 {reserve}, 免得写的时候顶到模型自己的墙")
+
+
+NOT_IN_TMUX ="volume-breath 只在 tmux 里运行的 Claude Code 上工作；现在不在 tmux 里，不会呼吸。（开法：tmux new -s work，再在里面运行 claude）"
 
 
 def in_tmux(env=None):
@@ -235,14 +288,7 @@ def apply_core_config(cfg):
 class Engine(Run):
     def door_key(self):
         """0.2.42: 这个窗的"门牌": 换了新会话号, 开场包的实测值还能接着用. 配了 book_key 用它; 没配用 tmux 会话名+项目目录."""
-        k = os.environ.get("VOLUME_BREATH_BOOK_KEY") or (getattr(self, "cfg", None) or {}).get("book_key")
-        if not k and getattr(self, "pane", None):
-            try:
-                name = (tmux("display-message", "-p", "-t", self.pane, "#{session_name}").stdout or "").strip()
-            except Exception:
-                name = ""
-            k = f"{name}@{os.path.basename(os.path.dirname(os.path.abspath(self.path)))}" if name else ""
-        return f"door_{re.sub(r'[^A-Za-z0-9_.@-]', '_', str(k))[-150:]}" if k else None
+        return door_key_of(getattr(self, "cfg", None), getattr(self, "pane", None), getattr(self, "path", None))
 
     def overhead_hint(self):
         """本会话上一回接回校出的固定量; 没校过返回 None(开场包按 pack_floor 保底)."""
@@ -281,6 +327,33 @@ class Engine(Run):
         self.grafted_info = None
         self.auditor = None
 
+    def start_extras(self):
+        """0.2.56: 接回成了, 挪到后面的地标/周记/月记在后台线程补; 跑着时状态里记 extras_pid, 钩子不会再起一回呼吸."""
+        if not self.defer_on() or not getattr(self, "resumed", False):
+            return None
+        self.st(extras_pid=os.getpid(), extras_since=time.time())
+
+        def go():
+            try:
+                self.run_deferred_extras()
+            except Exception as ex:
+                self.detour("接回后补做出错", f"{type(ex).__name__}: {ex}(会话已接上, 不碰; 下回呼吸照常)")
+                self.log(f"接回后补做出错 {type(ex).__name__}: {ex}(不碰已接上的会话)")
+            finally:
+                self.st(extras_pid=None, extras_done=time.time())
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        self.log("接回后在后台补: 这回归档卷的地标、周记、月/季/年记")
+        return th
+
+    def join_extras(self, th, timeout=3600.0):
+        if th is None:
+            return
+        th.join(timeout)
+        if th.is_alive():
+            self.log(f"接回后补做 {timeout:.0f}s 还没完, 不等了(状态里 extras_pid 仍在, 进程退出就清)")
+        self.save()
+
     def st(self, **kw):
         return write_state(self.sid, **kw)
 
@@ -294,6 +367,9 @@ class Engine(Run):
             self.started = time.time()
             self.st(phase="writing", pid=os.getpid(), run_dir=self.dir, pane=self.pane, path=self.path,
                     started=self.started, error=None, vol_dir=self.vols.dir)
+            _, why = auto_trigger(self.cfg, (self.sid, self.door_key))
+            if why:
+                self.log(why)
             self.log(f"开始呼吸 sid={self.sid} 触发={self.cfg['trigger_tokens']} 兜底={self.cfg.get('fallback_tokens')} 目标留原话={a.keep_raw}(只算原话, 不含回忆块和开场包) 摘要词={a.words}")
             self.cycle = vb_cycle.Cycle(os.path.join(state_dir(), self.sid + ".cycle.json"))
             self.cyc = self.cycle.begin()
@@ -320,9 +396,11 @@ class Engine(Run):
             self.assemble_block()
             self.st(block_chars=len(self.block), block_info=self.block_info)
             self.wait_and_graft()
+            extras = self.start_extras()      # 0.2.56: 一接上就在后台补, 不等后面背书考、窗开口那些
             self.after_graft()
             self.notify("接回成功", "接回成功了。")
             self.drain_audit()
+            self.join_extras(extras)
             self.log("呼吸完成")
             self.notify_flush()
             return 0
@@ -921,6 +999,13 @@ class Engine(Run):
                 self.notify("回忆写好", f"新卷（卷 {self.new_vol}）写好了。")
                 if not rel:
                     self.outbox.put(lambda: Engine.memo_ready_text(self), still_valid=lambda: Engine.memo_ready_due(self))
+            if not self.fork_ready and not getattr(self, "_wall_told", False) and now - getattr(self, "_wall_chk", 0.0) >= 15:
+                self._wall_chk = now
+                if self.pane_hit_wall():      # 0.2.56: 卷还没写好就撞墙: 窗收不到纸条, 先告诉对方一声, 写好立刻自己接回
+                    self._wall_told = True
+                    self.detour("写卷时撞墙", "回忆还没写好窗就撞到上下文的墙了, 窗说不了话也收不到纸条; 写好以后不等放行直接接回", need=True)
+                    self.log("回忆还没写好, 窗撞墙了(说不了话也收不到纸条): 写好以后不等放行直接接回")
+                    self.notify("撞墙", "窗撞到上下文的墙了，这会儿说不了话；回忆还在写，写好就自己接回，不用等它回话。")
             if self.fork_ready and rel and not hold:
                 getattr(self, "send_todo_card", lambda: None)()
                 getattr(self, "call_her_once", lambda: None)()
