@@ -4,9 +4,10 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.54）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.55）
 
-> **最近更新**：0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
+> **最近更新**：0.2.55 —— 打 `/resume` 那一下窗里又写了东西，不再判失败、也不会漏记卷册。
+> 0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
 > 0.2.53 —— 接回那几秒从别处递进来的话不再粘进 `/resume`（以前话会被吞、接回失败）。
 > 0.2.52 —— 接回等窗说完的硬顶从窗口的 92% 降到 90%。
 >
@@ -341,7 +342,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.54):** Typing during a graft no longer corrupts `/resume`; an unsent draft in the box is cleared.
+**Recent update (0.2.55):** A write landing while `/resume` is typed no longer fails the graft or leaves the volumes unrecorded.
+
+**Earlier (0.2.54):** Typing during a graft no longer corrupts `/resume`; an unsent draft in the box is cleared.
 
 **Earlier (0.2.53):** Messages delivered during the graft no longer get appended to `/resume`.
 

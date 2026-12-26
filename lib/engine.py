@@ -61,7 +61,7 @@ import vb_stamp
 import vb_todomigrate  # noqa: E402
 import vb_session  # noqa: E402
 from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
-from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
+from core import Run, Session, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
 # 0.2.14: 只认 CC 原样那一行: 行首(可带 ⎿ 和空格) "Context limit reached · /compact or /clear to continue"(2.1.281) 或 "· 0% remaining"(2.1.332), 整行就这些
 WALL_RE = re.compile(r"^[\s\u00a0⎿]*Context limit reached\s*·\s*(?:/compact or /clear to continue|\d+% remaining)[\s\u00a0]*$")
@@ -1110,6 +1110,35 @@ class Engine(Run):
         finally:
             self.unhold()
 
+    def graft_live(self, info):
+        """刚追加的分界线 + 回忆块还在不在现用的链上(在 = 下次读档就走它们)."""
+        try:
+            return Session(self.path).chain()[:2] == [info["boundary"], info["summary_uuid"]]
+        except Exception as ex:
+            self.log(f"读链出错 {type(ex).__name__}: {ex}")
+            return False
+
+    def commit_book(self, info):
+        meta = {"block_sha256": sha256_text(self.block), "summary_uuid": info["summary_uuid"],
+                "boundary_uuid": info["boundary"], "session": self.sid, "session_file": self.path,
+                "active": self.block_info["vols"], "archived": self.block_info["archived"],
+                "landmarks_sha256": sha256_text(self.landmarks_text) if self.landmarks_text is not None else None,
+                "landmark_rule_sha256": (self.landmark_rule_sha if (self.reseeded or self.landmarks_text is None)
+                                         else (self.vols.meta or {}).get("landmark_rule_sha256")),
+                "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "run_dir": self.dir, "todo_book": self.todo_book, "todo_done": self.todo_done}
+        before = os.path.join(self.dir, "vols_before")
+        if os.path.isdir(self.vols.dir) and not os.path.exists(before):
+            shutil.copytree(self.vols.dir, before)
+        try:
+            self.vols.commit(self.entries, self.staged, self.raw_lists, self.moves, self.files, meta, self.log)
+            self.log(f"卷册落盘: {self.vols.dir} (现役卷 {self.block_info['vols']}, 归档 {self.block_info['archived']})")
+            self.todo_gap_write()
+            self.closed2_write()
+            self.health_record()
+        except Exception as ex:
+            self.log(f"卷册落盘出错 {type(ex).__name__}: {ex}(会话已接上, 下回呼吸会因对不上而停, 暂存在 {self.dir}/staging)")
+
     def _graft(self):
         self.st(phase="grafting")
         mb = getattr(self, "mail", None)
@@ -1149,35 +1178,29 @@ class Engine(Run):
                 f.seek(size_before)
                 if size_after != size_before + len(blob) or f.read() != blob:
                     raise Stop("追加上去的内容跟试拼过的不一样")
-            self.type_cmd(f"/resume {self.sid}")
-            if os.path.getsize(self.path) != size_after:
+            seen = size_after
+            for attempt in (1, 2, 3):
+                self.type_cmd(f"/resume {self.sid}")
+                if os.path.getsize(self.path) == seen:
+                    break
                 tmux("send-keys", "-t", self.pane, "C-u")
-                raise Stop("打 /resume 的当口会话文件又长了")
+                if attempt == 3 or not self.graft_live(info):
+                    raise Stop("打 /resume 的当口会话文件又长了")
+                self.log("打 /resume 的当口窗里又写了新记录, 接回那两行还在现用链上: 等这一轮收了再打")
+                end = time.time() + 120
+                while time.time() < end and not idle_clean(self.pane)[0]:
+                    time.sleep(1)
+                seen = os.path.getsize(self.path)
         except Stop as ex:
-            restored = self.undo_append(size_before, size_after, pre_sha)
-            raise Stop(f"{ex}；" + ("已删掉刚追加的两行, 会话文件恢复原样" if restored
-                                   else "追加的那两行没删(后面又有新记录, 不在现用的链上), 窗照旧用接回前的历史"))
+            if self.undo_append(size_before, size_after, pre_sha):
+                raise Stop(f"{ex}；已删掉刚追加的两行, 会话文件恢复原样")
+            if not self.graft_live(info):
+                raise Stop(f"{ex}；追加的那两行没删(后面又有新记录), 不在现用的链上, 窗照旧用接回前的历史")
+            self.commit_book(info)     # 0.2.55: 会话里已经带着这回接回, 卷册不记下回呼吸就对不上
+            raise Stop(f"{ex}；追加的两行删不回, 读档会走它们, 卷册已经记上这回接回: 在这个窗敲一次 /resume {self.sid} 就生效")
         tmux("send-keys", "-t", self.pane, "Enter")
         self.log(f"追加后整份重新解析核对过了: 链 = 分界线 + 回忆块 + 保留名单 {len(preserved)} 条")
-        meta = {"block_sha256": sha256_text(self.block), "summary_uuid": info["summary_uuid"],
-                "boundary_uuid": info["boundary"], "session": self.sid, "session_file": self.path,
-                "active": self.block_info["vols"], "archived": self.block_info["archived"],
-                "landmarks_sha256": sha256_text(self.landmarks_text) if self.landmarks_text is not None else None,
-                "landmark_rule_sha256": (self.landmark_rule_sha if (self.reseeded or self.landmarks_text is None)
-                                         else (self.vols.meta or {}).get("landmark_rule_sha256")),
-                "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-                "run_dir": self.dir, "todo_book": self.todo_book, "todo_done": self.todo_done}
-        before = os.path.join(self.dir, "vols_before")
-        if os.path.isdir(self.vols.dir) and not os.path.exists(before):
-            shutil.copytree(self.vols.dir, before)
-        try:
-            self.vols.commit(self.entries, self.staged, self.raw_lists, self.moves, self.files, meta, self.log)
-            self.log(f"卷册落盘: {self.vols.dir} (现役卷 {self.block_info['vols']}, 归档 {self.block_info['archived']})")
-            self.todo_gap_write()
-            self.closed2_write()
-            self.health_record()
-        except Exception as ex:
-            self.log(f"卷册落盘出错 {type(ex).__name__}: {ex}(会话已接上, 下回呼吸会因对不上而停, 暂存在 {self.dir}/staging)")
+        self.commit_book(info)
         info.update(size_before=size_before, size_after_append=size_after, append_bytes=n, pre_sha=pre_sha)
         dt, grew = self.wait_resumed(size_after)
         self.resumed = True

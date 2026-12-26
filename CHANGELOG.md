@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.55（2026-12-26，打 /resume 那一下窗里又写了东西也能接上）
+
+接回的两行写进会话以后、打 `/resume` 那一下，窗里要是正好又写了新记录，以前判失败；删不回时会话里已经带着这回接回、卷册却没记，下回呼吸必停。现在等这一轮收了重打（最多三次）；实在打不进去，卷册照样记上，提示在窗里敲一次 `/resume` 即可生效。
+
+另：`hold_cmd` 补进配置缺省表，`doctor` 不再报"不认识的键"。
+
+**English:** if the window writes new records right as `/resume` is typed, the engine now waits and retypes; if it still cannot, the recall volumes are recorded anyway and a manual `/resume` completes the graft. `hold_cmd` is now a known config key.
+
 ## 0.2.54（2026-12-26，接回那一刻有人在框里打字也不怕）
 
 毛病：接回时插件要往输入框里打 `/resume`，这行在框里挂着等整份会话核对完（大会话二十来秒）。这当口有人打字或别处递话进来，就粘在 `/resume` 后面一起发出去：那句话被吞掉，接回也失败。

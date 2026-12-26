@@ -31,6 +31,7 @@ DEFAULTS = {
     "reach_call_cmd": None,          # 0.2.45: 要兜底/强制/不等对方就往下走之前, 对方从开始到现在一句没回时跑一次(比如打电话), 跑完照常往下走; None = 不跑(缺省)
     "reach_call_after_s": 240,       # 0.2.45: 起呼吸后至少过这么多秒才打那通电话(让对方有工夫先回开始那条); 用量到硬顶就不等
     "reach_cmd_gap_s": 3600,         # 0.2.45: 同一会话这么多秒里每条只跑一次(没成自动重试时不连着吵)
+    "hold_cmd": None,                # 0.2.53: 接回那几秒扣住递话口子的命令(列表), 约定 acquire/release/drain; 环境变量 VOLUME_BREATH_HOLD_CMD 也行; None = 没有这一步
     "fail_cmd": None,                # 0.2.41: 呼吸没成时跑的命令(列表; "{text}" 一句话, "{why}" 缘由, "{label}" 会话称呼), 用来通知人; None = 不跑(缺省)
     "fail_cmd_gap_s": 3600,          # 0.2.41: 同一个会话这么多秒里只跑一次 fail_cmd(没成会自动重试, 免得连着吵)
     "words": None,                   # 摘要词文件; None=插件自带 words/summary_words.md
