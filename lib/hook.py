@@ -24,7 +24,7 @@ import vb_mailbox  # noqa: E402
 import vb_session  # noqa: E402
 from vb_session import first_usage_after_boundary, last_usage  # noqa: E402
 
-CMD_RE = re.compile(r"^\s*/volume-breath:(status|undo|doctor)\b", re.I)
+CMD_RE = re.compile(r"^\s*/volume-breath:(status|undo|doctor|breathe)\b", re.I)
 BUSY_PHASES = ("starting", "writing", "ready", "grafting")
 
 
@@ -95,10 +95,13 @@ def verify_graft(sid, st, path, usage_mode="latest", mail=True):
         # 0.2.15: 真用量 - (接回后估量 - 当时算进去的固定量) = 这个窗实际的固定量, 下回呼吸照它估(估量没记就不校)
         real = int(use) - (int(v["est_graft"]) - int(v.get("overhead_used") or 0))
         measured = dict(overhead=max(0, min(real, OVERHEAD_MAX)), real_post=int(use), est_graft=int(v["est_graft"]), calibrated_at=time.time())
+        if v.get("grown") is not None:       # 0.2.50: 下回切点照它预留
+            measured["grown"] = int(v["grown"])
         eng.write_calib(sid, **measured)
         if v.get("door") and v.get("pack_est") is not None:     # 0.2.42: 门牌记开场包实测总量(真用量 - 留下的原话和回忆块), 下一个会话号拿它保底
             total = int(use) - (int(v["est_graft"]) - int(v["pack_est"]))
-            eng.write_calib(v["door"], pack_total=max(0, min(total, PACK_TOTAL_MAX)), real_post=int(use), calibrated_at=time.time())
+            eng.write_calib(v["door"], pack_total=max(0, min(total, PACK_TOTAL_MAX)), real_post=int(use), calibrated_at=time.time(),
+                            **({"grown": int(v["grown"])} if v.get("grown") is not None else {}))
     eng.write_state(sid, verify={**v, "done": True, "post": use, "verdict": verdict, "why": why})
     fat = vb_health.usage_problem(use, v.get("est_graft"), v.get("graft_cap"), v.get("usage_over") or 0)   # 0.2.25 体检: 屏上也说一声
     line = real_usage_line(use, v.get("est_graft"))
@@ -234,7 +237,7 @@ def sentinel(ev, d):
         out(**kw)
 
 
-def run_command(name, sid, cwd):
+def run_command(name, sid, cwd, path=None):
     """斜杠命令由钩子直接办(不花模型一轮, 也不往会话里添记录): 结果当成拦输入的理由显示在屏上."""
     import contextlib
     import io
@@ -245,6 +248,8 @@ def run_command(name, sid, cwd):
             eng.cmd_status(types.SimpleNamespace(session=sid))
         elif name == "undo":
             eng.cmd_undo(types.SimpleNamespace(session=sid))
+        elif name == "breathe":
+            print(eng.manual_breath(sid, path, cwd, os.environ.get("TMUX_PANE"), cfgmod.load(cwd), spawn_worker)[1])
         else:
             import doctor
             print(doctor.render(doctor.check(cwd)))
@@ -256,7 +261,7 @@ def on_prompt(d):
     prompt = (d.get("prompt") or "")
     m = CMD_RE.match(prompt)
     if m and sid:
-        out(decision="block", reason=run_command(m.group(1).lower(), sid, cwd))
+        out(decision="block", reason=run_command(m.group(1).lower(), sid, cwd, path))
         return
     if not eng.in_tmux():
         return

@@ -4,9 +4,19 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.48）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.54）
 
-> **最近更新**：0.2.48 —— 待办卡在窗报“整理好了”时立刻发给你，不再等核账查完。
+> **最近更新**：0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
+> 0.2.53 —— 接回那几秒从别处递进来的话不再粘进 `/resume`（以前话会被吞、接回失败）。
+> 0.2.52 —— 接回等窗说完的硬顶从窗口的 92% 降到 90%。
+>
+> 上一版 0.2.51 —— 可以手动提前开一回呼吸（`/volume-breath:breathe` 或 `breath breathe`），离得太远会拒绝。
+>
+> 上一版 0.2.50 —— 切点时给“等接回这段时间窗里还会长”的量留出余量，接回后不再因此超目标。
+>
+> 上一版 0.2.49 —— 别的窗敲进来的帖子不再算你回过话；全是帖子的窗接回后不再超目标几万。
+>
+> 上一版 0.2.48 —— 待办卡在窗报“整理好了”时立刻发给你，不再等核账查完。
 >
 > 上一版 0.2.47 —— ①接回不再因为窗一直说话干等到快撞墙（等到顶就叫它停一下、立刻接回）。②待办卡可以由程序自己发给你（`todo_card_cmd`）。③空待办本也能出卡。④你回过话时纸条不再写“还没回”。
 >
@@ -160,7 +170,7 @@ claude plugin install volume-breath@volume-breath-local
 | `reach_call_after_s` | 240 | 起呼吸后至少过这么久才跑电话那条（快到硬顶不等） |
 | `todo_card_cmd` | 不开 | 程序自己把待办表发给你（`{file}` = 表的文件） |
 | `graft_wait_max_s` | 180 | 接回前等窗说完的上限（秒） |
-| `graft_hard_tokens` | 窗口 92% | 用量到这儿就不再等 |
+| `graft_hard_tokens` | 窗口 90% | 用量到这儿就不再等 |
 | `archive_threshold` 等 | 见 `lib/config.py` | 归档门槛、日界/换话题间隔、字数上限、重试等，全部可调 |
 
 用 200K 窗口的人（估值，请按你自己窗里实际撞墙的数调）：Claude Code 的墙大约在窗口的九成二上下（窗口减去给输出留的那一截；我们在一个 262144 的窗上实测在 243061 撞墙），所以 200K 窗建议开始线 `trigger_tokens` 约 15–16 万（取 160000 即窗口八成）、兜底 `fallback_tokens` 和 `force_tokens` 不超过 17.6 万（176000，窗口八成八，给写卷期间的涨幅留出余量）、`keep_raw` 约 60000；千万别把兜底配到窗口的九成，可能还没到线就先撞墙。这组数来自我们在复制件上的实测（我们自己的呼吸流程：17 万开始能接回、背书 8/8；18.5 万开始也能接回，但写卷期间涨到约 19.6 万就说不了话），插件原版在 200K 窗上没单独测过，请先在复制件上试一回再定。1M 窗用缺省的 88 万 / 90 万，离墙有好几万的余量。
@@ -331,7 +341,19 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.48):** The todo card is sent as soon as the window reports the list tidied, without waiting for the audit.
+**Recent update (0.2.54):** Typing during a graft no longer corrupts `/resume`; an unsent draft in the box is cleared.
+
+**Earlier (0.2.53):** Messages delivered during the graft no longer get appended to `/resume`.
+
+**Earlier (0.2.52):** The graft ceiling default is now 90% of the window.
+
+**0.2.51:** Start a breath by hand with `/volume-breath:breathe` or `breath breathe`; refused when still far from the trigger.
+
+**0.2.50:** The cut reserves room for what the window grows while waiting to graft.
+
+**0.2.49:** Posts typed in by other processes no longer count as you replying, and windows made mostly of posts now cut near the target.
+
+**0.2.48:** The todo card is sent as soon as the window reports the list tidied, without waiting for the audit.
 
 **0.2.47:** Grafting no longer waits forever on a window that keeps talking; optional `todo_card_cmd` sends the todo table itself; empty todo books get a rolling list; the fallback note no longer claims you have not replied when you have.
 

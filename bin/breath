@@ -40,7 +40,7 @@ def main():
     if cmd == "wallwatch":
         import engine
         return engine.main(sys.argv[1:])
-    if cmd in ("status", "undo", "run", "todo-done", "ready"):
+    if cmd in ("status", "undo", "run", "todo-done", "ready", "breathe"):
         import engine
         argv = sys.argv[1:]
         if cmd != "run" and "--session" not in argv:

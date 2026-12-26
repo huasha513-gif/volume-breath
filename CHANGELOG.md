@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.2.54（2026-12-26，接回那一刻有人在框里打字也不怕）
+
+毛病：接回时插件要往输入框里打 `/resume`，这行在框里挂着等整份会话核对完（大会话二十来秒）。这当口有人打字或别处递话进来，就粘在 `/resume` 后面一起发出去：那句话被吞掉，接回也失败。
+
+怎么修的（连同 0.2.53）：核对挪到打字之前；打之前框里有字先清掉；打完核一眼只有这一行，马上回车；正好又夹进了字就清掉重打（最多三次）。清掉的是框里还没发出去的半句，要重新打。
+
+**English:** typing or relayed text during a graft could be glued onto the pending `/resume` line. Verification now happens before typing, the box is cleared first, and `/resume` is retyped (up to 3 times) if other keys slip in; an unsent draft in the box is discarded.
+
+## 0.2.53（2026-12-26，接回那几秒递进来的话不再粘进 /resume）
+
+以前接回时 `/resume` 先打在输入框里挂着，等整份会话核对完（大会话要二十来秒）才回车；这当口从别处递进来的话会粘在它后面一起发出去：话被吞掉，接回也判失败。现在改成：
+
+- 核对挪到动文件和输入框之前做，`/resume` 打完核一眼只有这一行，马上回车。
+- 打之前框里有别的字先清掉。
+- 可选的“挂牌命令”（环境变量 `VOLUME_BREATH_HOLD_CMD` 或配置 `hold_cmd`）：接回那几秒先把递话的口子扣住，接上了再放、把挡下的话补送。命令约定：`acquire <tmux会话> <秒>` 打印牌号、`release <会话> <牌号>`、`drain <会话>`。没配就没有这一步。
+
+**English:** text delivered into the window while grafting could be appended to the pending `/resume` line. Verification now runs before the file and input box are touched and Enter follows immediately; an optional `hold_cmd` lets your message relay queue input during the graft.
+
+## 0.2.52（2026-12-26，接回硬顶调低一点）
+
+接回前等窗说完的硬顶缺省从窗口的 92% 降到 90%：实测 1M 窗里 Claude Code 自动压缩最低在 93.4 万就触发过，92 万留的余量太少。
+
+**English:** `graft_hard_tokens` default lowered from 92% to 90% of the window (auto-compaction was observed from 934k on a 1M window).
+
+## 0.2.51（2026-12-26，离触发线还差一点时可以自己提前开一回呼吸）
+
+- 新命令 `/volume-breath:breathe`（钩子直接办），或 `breath breathe --session <会话号>`（窗里用工具跑、从别的窗调都行）。走跟到点一模一样的流程：通知、待办卡、纸条、放行、接回。
+- 离得远会拒绝：至少要到 `manual_min_tokens`（缺省触发线的八成）。正在呼吸时不重开。
+- 单测 `tests/test_manual_1226.py`。
+
+**English:** you can start a breath by hand (`/volume-breath:breathe` or `breath breathe --session ID`) once usage is within 80% of the trigger (`manual_min_tokens`); it runs the same flow as an automatic one.
+
+## 0.2.50（2026-12-26，切点给等待期间会长的量留余量）
+
+从选好切点到真的接回，中间窗还在干活、还在长（实测一回长了 2.5 万），以前没给它留地方，接回后就超了目标上限。现在按这个窗上一回实际长了多少，先从目标上限里扣出来（最多扣 `growth_reserve_max`，缺省 4 万；0 = 不留）。代价是留下的原话会少这么一点。单测 `tests/test_growth_1226.py`。
+
+**English:** the cut now reserves room for what the window grows between choosing the cut and grafting, based on the last measured growth (capped by `growth_reserve_max`).
+
+## 0.2.49（2026-12-26，别的窗发来的帖子不算你回话；全是帖子的窗接回不再胖）
+
+- 配了 `human_lines_stamped` 的环境（别的程序、别的窗也往这个窗里打字）：判断“对方回没回话”现在只认行首带时刻的话和“【…回短信】”开头的；以前别的帖子也算，结果该打的电话没打。
+- 几乎没有对方直接说话、全是大厅帖和纸条的窗：找不到理想切点时，超目标就取目标下面最近的一轮（帖子开头也认），不再往上多留几万。
+- 单测 `tests/test_spoke_cut_1226.py`。
+
+**English:** with `human_lines_stamped`, only time-stamped lines and SMS replies count as the other party having spoken (posts typed in by other processes no longer do). Windows made almost entirely of posts and notes now cut at the round just under the target instead of far above it.
+
 ## 0.2.48（2026-12-26，待办卡早点出）
 
 0.2.47 的待办卡要等核账查完才发，窗早就报了“整理好了”，对方页面上却半天没有卡。现在：**窗一报“整理好了”就发**，不等核账；核账后补进去的那几行照旧另外单独指给对方。一回呼吸仍只发一张。

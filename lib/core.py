@@ -779,6 +779,16 @@ def plan_cut(sess, keep_raw, head_uuid=None, day_gap_h=DAY_GAP_H, topic_gap_min=
     return p
 
 
+RELAXED_HEADS = ("💬", "【系统·", "【呼吸·")
+HALL_HEAD = re.compile(r"【[^】]{0,6}大厅】")      # 群聊/大厅类帖子的抬头
+
+
+def relaxed_head(r):
+    """0.2.49: 全是大厅帖和纸条、几乎没有对方直接说话的窗, 这些开头的一轮也能当保留段开头(大厅帖进窗包着 pasted_content 壳)."""
+    t = unwrap((r.get("text") or "").strip())
+    return bool(r.get("human")) and (t.startswith(RELAXED_HEADS) or bool(HALL_HEAD.match(t)))
+
+
 def _plan_cut_old(sess, keep_raw, head_uuid, ch, recs, est, ratio, total, model, min_pos=2, est_all=None):
     """兜底: 从后往前攒够保留量, 找能当开头的一条. CUT_TIERS: 目标之上最近的那个多留不超 CUT_OVER_CAP 倍就用它;
     超了先往近处退一个少留的(不低于 CUT_LESS_MIN 倍); 近处没有才多留到 CUT_OVER_MAX 倍; 再不行才停并写明为什么."""
@@ -793,10 +803,15 @@ def _plan_cut_old(sess, keep_raw, head_uuid, ch, recs, est, ratio, total, model,
         her = first_ok if hers(recs[pos]) else None
         pick = her or first_ok
     else:
-        n_head = 0
+        n_head, loose, under = 0, None, None
         for pos in range(len(recs) - 1, max(1, min_pos - 1), -1):
             acc += est[pos]
             r = recs[pos]
+            if turn_head(r) or relaxed_head(r):
+                if acc < keep_raw:
+                    under = (pos, acc)
+                elif loose is None:
+                    loose = (pos, acc)
             if not turn_head(r):
                 continue
             n_head += 1
@@ -811,7 +826,12 @@ def _plan_cut_old(sess, keep_raw, head_uuid, ch, recs, est, ratio, total, model,
             if acc > keep_raw * CUT_OVER_CAP:
                 break
         cap, floor, top = keep_raw * CUT_OVER_CAP, keep_raw * CUT_LESS_MIN, keep_raw * CUT_OVER_MAX
+        if her is None and loose and (first_ok is None or loose[1] < first_ok[1]):     # 0.2.49: 没有对方的话可依, 取离目标最近的一轮
+            first_ok = loose
         over = her or first_ok
+        # 0.2.49: 没有对方的话可依、超出目标 5% 以上、目标下面紧挨着就有一轮(≥九成) → 宁可少留, 别让接回后超上限
+        if her is None and under and under[1] >= keep_raw * 0.9 and (over is None or over[1] > keep_raw * 1.05):
+            over, below, first_ok = None, under, None
         pick = None
         if not CUT_TIERS:
             pick = over
@@ -3185,6 +3205,14 @@ class Run:
         """0.2.15: 上一回接回按真用量校出的"开场包以外漏估的固定量"; 没有返回 None(用默认)."""
         return None
 
+    def growth_reserve(self):
+        """0.2.50: 从切点到接回之间窗里还会长的量, 给它先留出来(上回实测); 这里没有实测 = 0."""
+        return 0
+
+    def capped(self, cap):
+        r = self.growth_reserve() if cap else 0
+        return int(cap) - r if cap else cap
+
     def pack_floor(self):
         """0.2.42: 没校过的窗, "开场包+系统提示"至少按多少算; 小窗口按窗口 9% 封顶."""
         a = self.args
@@ -3198,7 +3226,7 @@ class Run:
         a = self.args
         p = plan_cut(self.sess, a.keep_raw, a.head_uuid, a.day_gap_h, a.topic_gap_min, tuple(a.cut_band),
                      tuple(a.day_band),
-                     graft_cap=getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap"),
+                     graft_cap=self.capped(getattr(a, "graft_cap", None) or (getattr(self, "wcfg", None) or {}).get("graft_cap")),
                      overhead=self.overhead_hint(), pack_floor=self.pack_floor(), backup_size=self.result.get("backup_size") if self.result.get("backup") else None)
         self.est_written = p["est_written"]
         base = (p["model_in_file"] or "").split("[")[0]

@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import re
 
 NOTE_PREFIXES = ("【呼吸·", "【系统·")
 
@@ -156,6 +157,11 @@ def _ts(d):
         return None
 
 
+HER_ONLY = False      # 0.2.49: 配了 human_lines_stamped(别的窗、大厅帖也会敲进这个窗)时, 只有行首带时刻的和"【…回短信】"开头的才算对方说话
+HER_LINE_RE = re.compile(r"^(?:\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?\]|【[^】]{0,6}回短信】)")
+PASTE_WRAP_RE = re.compile(r"^<pasted_content[^>]*>\s*")
+
+
 class HumanWatch:
     """从某个字节位置往后盯会话文件, 记下每一条真人输入的时刻; spoke_since(t) = t 以后有没有对方的话."""
 
@@ -185,7 +191,8 @@ class HumanWatch:
                 d = json.loads(raw)
             except ValueError:
                 continue
-            if human_text(d) is not None:
+            said = human_text(d)
+            if said is not None and (not HER_ONLY or HER_LINE_RE.match(PASTE_WRAP_RE.sub("", said))):
                 t = _ts(d)
                 if t is not None:
                     self.times.append(t)

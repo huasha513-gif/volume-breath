@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,7 @@ import vb_health  # noqa: E402
 import vb_cap  # noqa: E402
 import vb_stamp
 import vb_todomigrate  # noqa: E402
+import vb_session  # noqa: E402
 from vb_session import HumanWatch, first_usage_after_boundary, last_usage  # noqa: E402
 from core import Run, Stop, tmux, pane_state, idle_clean, sha256_text, TOKENS_RE, _text_of  # noqa: E402
 
@@ -224,6 +226,7 @@ def apply_core_config(cfg):
     mode = str(cfg.get("stub_cut_mode") or "shrink").strip().lower()
     core.STUB_CUT_MODE = mode if mode in core.STUB_CUT_MODES else "shrink"     # 写错了按缺省 shrink(总量真降的那种)
     core.set_dialect(core.Dialect(stamped=bool(cfg.get("human_lines_stamped", False))))
+    vb_session.HER_ONLY = bool(cfg.get("human_lines_stamped", False))
     core.set_her_sources(cfg.get("her_names"), cfg.get("her_call_tools"))
     vb_notes.HUMAN = cfg.get("human_label") or None
 
@@ -249,6 +252,18 @@ class Engine(Run):
         if getattr(self, "dir", None):
             self.log(f"开场包以外的固定量 {int(v)}: 按本会话上一回接回的真用量")
         return v
+
+    def growth_reserve(self):
+        """0.2.50: 本会话(或同门牌)上一回切点到接回之间实际长了多少, 这回切点时先留出来."""
+        top = int(self.cfg.get("growth_reserve_max") or 0)
+        for key in (self.sid, self.door_key()):
+            v = read_calib(key).get("grown") if key else None
+            if isinstance(v, (int, float)):
+                r = max(0, min(int(v), top))
+                if r and getattr(self, "dir", None):
+                    self.log(f"给等待期间会长的量先留 {r}(上回实际长了 {int(v)}): 目标上限按少这么多算切点")
+                return r
+        return 0
 
     def pack_floor(self):
         """0.2.42: 本会话没校过时开场包的保底: 同一门牌上一回实测的开场包总量; 门牌也没有 = 缺省保底."""
@@ -967,7 +982,7 @@ class Engine(Run):
             if not stop_sent and time.time() - checked >= 3:
                 checked = time.time()
                 use = last_usage(self.path) or 0
-                hard = int(self.cfg.get("graft_hard_tokens") or 0.92 * int(self.cfg.get("window_tokens") or int(self.cfg.get("trigger_tokens") or 0) / 0.88))
+                hard = int(self.cfg.get("graft_hard_tokens") or 0.90 * int(self.cfg.get("window_tokens") or int(self.cfg.get("trigger_tokens") or 0) / 0.88))
                 if (wait_max and checked - t0 >= wait_max) or (hard and use >= hard):
                     stop_sent = True
                     self.log(f"等窗说完到顶了(等了 {checked - t0:.0f}s, 用量 {use}, 硬顶 {hard}): 叫它停一下, 这一轮一收立刻接回")
@@ -1033,15 +1048,69 @@ class Engine(Run):
         return None, time.time() - t0
 
     def type_cmd(self, cmd):
-        tmux("send-keys", "-t", self.pane, "-l", cmd)
-        time.sleep(0.5)
-        s = pane_state(self.pane)
+        """框里只许有这一行: 打之前有别的字先清掉, 打完核一眼; 正好夹进了别人敲的字就清掉重打, 三次都不对才停. 回车由调用方紧跟着按."""
         want = re.sub(r"\s", "", cmd)
-        if s["draft"] != want:
+        for attempt in (1, 2, 3):
+            before = pane_state(self.pane)["draft"]
+            if before:
+                self.log(f"打 {cmd.split()[0]} 之前输入框里有 {len(before)} 个字, 先清掉")
+                tmux("send-keys", "-t", self.pane, "C-u")
+                time.sleep(0.2)
+            tmux("send-keys", "-t", self.pane, "-l", cmd)
+            for _ in range(10):
+                time.sleep(0.1)
+                s = pane_state(self.pane)
+                if s["draft"] == want:
+                    return
             tmux("send-keys", "-t", self.pane, "C-u")
-            raise Stop(f"输入框里不是刚打的 {cmd!r} 而是 {s['draft'][:60]!r}, 没按回车")
+            self.log(f"第 {attempt} 次打完框里不只这一行, 清掉")
+            time.sleep(0.4)
+        raise Stop(f"输入框里不是刚打的 {cmd!r} 而是 {s['draft'][:60]!r}, 没按回车")
+
+    # 0.2.53: 递话口子先扣住. 装插件的人可以给一个"挂牌命令"(环境变量 VOLUME_BREATH_HOLD_CMD 或配置 hold_cmd),
+    # 约定: <命令> acquire <tmux会话> <秒> 打印牌号; release <会话> <牌号>; drain <会话> 把挡下的话补送. 没给就照旧.
+    def hold_cmd(self):
+        c = os.environ.get("VOLUME_BREATH_HOLD_CMD")
+        return shlex.split(c) if c else list(self.cfg.get("hold_cmd") or [])
+
+    def hold(self):
+        cmd = self.hold_cmd()
+        if not cmd:
+            return
+        try:
+            name = tmux("display-message", "-p", "-t", self.pane, "#S").stdout.strip()
+            r = subprocess.run(cmd + ["acquire", name, "60"], capture_output=True, text=True, timeout=10)
+            tok = r.stdout.strip()
+            if r.returncode or not tok:
+                self.log(f"递话口子没扣上(rc={r.returncode}: {r.stderr.strip()[-160:]}), 照常接回")
+                return
+            self._held = (cmd, name, tok)
+            self.log(f"递话口子扣住了: {name}")
+            time.sleep(0.5)     # 扣之前已经在打字的那一条让它落完
+        except Exception as ex:
+            self.log(f"扣递话口子出错 {type(ex).__name__}: {ex}(照常接回)")
+
+    def unhold(self):
+        if not getattr(self, "_held", None):
+            return
+        cmd, name, tok = self._held
+        self._held = None
+        try:
+            subprocess.run(cmd + ["release", name, tok], capture_output=True, timeout=10)
+            self.log(f"递话口子放开了: {name}")
+            r = subprocess.run(cmd + ["drain", name], capture_output=True, text=True, timeout=90)
+            if r.stdout.strip() not in ("", "[]"):
+                self.log(f"挡下的话补送: {r.stdout.strip()[-200:]}")
+        except Exception as ex:
+            self.log(f"放递话口子出错 {type(ex).__name__}: {ex}(牌子 60 秒后自己过期)")
 
     def graft(self):
+        try:
+            self._graft()
+        finally:
+            self.unhold()
+
+    def _graft(self):
         self.st(phase="grafting")
         mb = getattr(self, "mail", None)
         if mb is not None:        # 0.2.31: 接回前还留在待递队列里的纸条(读来是接回前的话)撤下, 接回后才递的(完成/漏记/体检)不动
@@ -1058,9 +1127,13 @@ class Engine(Run):
         if not pre_ok:
             raise Stop(f"追加前核对没过: {why}; 会话文件没动")
         self.log(f"追加前核对过了: 开头 {self.result['backup_size']} 字节跟备份 sha 对上, 整份 {size_before} 字节")
-        self.type_cmd(f"/resume {self.sid}")
+        # 0.2.53: 整份重新解析(大会话要二十来秒)挪到动文件、动输入框之前, 在内存里接上两行试.
+        # /resume 以前是先打进框里挂着等这二十秒, 这当口有人递话就粘在后面一起回车了.
+        bad = self.verify_graft(info, preserved, size_before + len(blob), extra=blob)
+        if bad:
+            raise Stop("接回前试拼没过(" + "；".join(bad) + ")；会话文件没动")
+        self.hold()
         if os.path.getsize(self.path) != size_before:
-            tmux("send-keys", "-t", self.pane, "C-u")
             raise Stop("核对完到追加之间会话文件又长了, 这回不接; 会话文件没动")
         fd = os.open(self.path, os.O_WRONLY | os.O_APPEND)
         try:
@@ -1071,12 +1144,20 @@ class Engine(Run):
         size_after = os.path.getsize(self.path)
         n_stub = (info.get("stub") or {}).get("records", 0) + (1 if info.get("drop") else 0)
         self.log(f"追加{'两行' if not n_stub else f'存根副本 {n_stub} 行 + 分界线 + 回忆块共 {n_stub + 2} 行'} {n} 字节 ({size_before} → {size_after})")
-        bad = self.verify_graft(info, preserved, size_after)
-        if bad:
-            tmux("send-keys", "-t", self.pane, "C-u")
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(size_before)
+                if size_after != size_before + len(blob) or f.read() != blob:
+                    raise Stop("追加上去的内容跟试拼过的不一样")
+            self.type_cmd(f"/resume {self.sid}")
+            if os.path.getsize(self.path) != size_after:
+                tmux("send-keys", "-t", self.pane, "C-u")
+                raise Stop("打 /resume 的当口会话文件又长了")
+        except Stop as ex:
             restored = self.undo_append(size_before, size_after, pre_sha)
-            raise Stop("接回后整份解析没过(" + "；".join(bad) + ")；"
-                       + ("已删掉刚追加的两行, 会话文件恢复原样" if restored else "没能恢复, 别重启这个窗, 等人来看"))
+            raise Stop(f"{ex}；" + ("已删掉刚追加的两行, 会话文件恢复原样" if restored
+                                   else "追加的那两行没删(后面又有新记录, 不在现用的链上), 窗照旧用接回前的历史"))
+        tmux("send-keys", "-t", self.pane, "Enter")
         self.log(f"追加后整份重新解析核对过了: 链 = 分界线 + 回忆块 + 保留名单 {len(preserved)} 条")
         meta = {"block_sha256": sha256_text(self.block), "summary_uuid": info["summary_uuid"],
                 "boundary_uuid": info["boundary"], "session": self.sid, "session_file": self.path,
@@ -1098,7 +1179,6 @@ class Engine(Run):
         except Exception as ex:
             self.log(f"卷册落盘出错 {type(ex).__name__}: {ex}(会话已接上, 下回呼吸会因对不上而停, 暂存在 {self.dir}/staging)")
         info.update(size_before=size_before, size_after_append=size_after, append_bytes=n, pre_sha=pre_sha)
-        tmux("send-keys", "-t", self.pane, "Enter")
         dt, grew = self.wait_resumed(size_after)
         self.resumed = True
         # 不往窗里敲 /context 量用量: 它的输出(带终端颜色码, 一份上万 token)会落进会话、留在保留段里白占地方.
@@ -1111,7 +1191,7 @@ class Engine(Run):
         # 0.2.27: 核用量、校固定量用的"估的总量"按接回这一刻算: 回忆块用真要接回去的这一块(归档、瘦身之后的), 不用开工时照窗里旧块估的那个数
         verify = {"pre": info["pre_tokens"], "est_graft": self.est_graft_now(grown), "overhead_used": oh, "est_written": self.p.get("est_written", 0), "new_vol_tokens": nv.get("est_tokens", 0),
                   "packs_removed": self.p.get("packs_removed"), "mode": self.cfg.get("graft_check", "expect"), "done": False,
-                  "door": self.door_key(), "pack_est": self.p.get("pack_est"), "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
+                  "door": self.door_key(), "pack_est": self.p.get("pack_est"), "grown": grown, "graft_cap": self.p.get("graft_cap"), "usage_over": self.cfg.get("health_usage_over") if self.cfg.get("health_check", True) else 0}
         self.grafted_info = info
         self.result.update(graft=info, ok=True, verify=verify)
         self.save()
@@ -1343,6 +1423,45 @@ def cmd_run(ns):
     return eng.run()
 
 
+def manual_breath(sid, path, cwd, pane, cfg, spawn):
+    """0.2.51: 窗自己提前开一回呼吸, 走跟到点一模一样的流程. 返回 (开没开, 一句话)."""
+    if not (sid and path and pane):
+        return False, "没开: 认不出这个窗的会话或窗格(要在 tmux 里跑)"
+    st = read_state(sid)
+    if st.get("phase") in ("starting", "writing", "ready", "grafting") and pid_alive(st.get("pid")):
+        return False, "没开: 这个会话正在呼吸"
+    use = last_usage(path)
+    low = int(cfg.get("manual_min_tokens") or 0.8 * int(cfg.get("trigger_tokens") or 0))
+    if use is None or use < low:
+        return False, f"没开: 现在 {use} token, 离触发线还远(至少到 {low} 才能手动开)"
+    spawn(sid, path, cwd, pane)
+    return True, f"开始了: 现在 {use} token, 接下来跟到点呼吸一样走(通知、待办卡、纸条)"
+
+
+def cmd_breathe(ns):
+    """会话外开(或窗里用工具跑): 从钩子记下的"哪个会话在哪个窗格"里取路径和配置."""
+    import hook
+    try:
+        with open(os.path.join(seen_dir(False), re.sub(r"[^A-Za-z0-9_.-]", "_", ns.session) + ".json"), encoding="utf-8") as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        print("没开: 钩子还没见过这个会话(在那个窗里说过一句话以后再试)")
+        return 1
+    if r.get("config"):
+        os.environ["VOLUME_BREATH_CONFIG"] = r["config"]
+    pane = r.get("pane")
+    if pane:       # 从别的窗/会话外调时, 引擎要认目标窗格, 不是调用者自己的
+        if not os.environ.get("TMUX"):
+            try:
+                os.environ["TMUX"] = tmux("display-message", "-p", "-t", pane, "#{socket_path},#{pid},0").stdout.strip()
+            except Exception:
+                pass
+        os.environ["TMUX_PANE"] = pane
+    ok, msg = manual_breath(ns.session, r.get("path"), r.get("cwd") or "", pane, cfgmod.load(r.get("cwd") or None), hook.spawn_worker)
+    print(msg)
+    return 0 if ok else 1
+
+
 def cmd_undo(ns):
     st = read_state(ns.session)
     g = st.get("graft")
@@ -1481,14 +1600,14 @@ def main(argv=None):
     r.add_argument("--path", required=True)
     r.add_argument("--cwd", default="")
     r.add_argument("--pane")
-    for n in ("undo", "status", "todo-done", "ready"):
+    for n in ("undo", "status", "todo-done", "ready", "breathe"):
         s = sub.add_parser(n)
         s.add_argument("--session", required=True)
     w = sub.add_parser("wallwatch")
     w.add_argument("--verbose", action="store_true")
     ns = ap.parse_args(argv)
     return {"run": cmd_run, "undo": cmd_undo, "status": cmd_status, "todo-done": cmd_todo_done, "ready": cmd_ready,
-            "wallwatch": cmd_wallwatch}[ns.cmd](ns)
+            "wallwatch": cmd_wallwatch, "breathe": cmd_breathe}[ns.cmd](ns)
 
 
 if __name__ == "__main__":
