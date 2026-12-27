@@ -4,9 +4,10 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.56）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.57）
 
-> **最近更新**：0.2.56 —— 治"写回忆期间撞墙"：情感地标、周记、月记挪到接回以后补，接回只等新卷；开始线按窗口和上回实测增长自动往前挪；卷还没写好就撞墙，先发一声通知、写好立刻自己接回。200K 小窗也不会在写回忆时顶到墙。
+> **最近更新**：0.2.57 —— 会话文件里夹着一行全是空字节的坏行（写到一半被打断留下的）也能呼吸，不再在开头停住。
+> 0.2.56 —— 治"写回忆期间撞墙"：情感地标、周记、月记挪到接回以后补，接回只等新卷；开始线按窗口和上回实测增长自动往前挪；卷还没写好就撞墙，先发一声通知、写好立刻自己接回。200K 小窗也不会在写回忆时顶到墙。
 > 0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
 > 0.2.53 —— 接回那几秒从别处递进来的话不再粘进 `/resume`（以前话会被吞、接回失败）。
 > 0.2.52 —— 接回等窗说完的硬顶从窗口的 92% 降到 90%。
@@ -346,7 +347,9 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.56):** Fixes "hitting the context wall while the recall volume is being written": landmarks and weekly/monthly roll-ups now run after the graft, the trigger line moves earlier automatically based on window size and measured growth, and if the window hits the wall before the volume is ready you get a notification and the graft happens as soon as it is written. Safe for 200K windows.
+**Recent update (0.2.57):** A session file containing a NUL-only or otherwise unreadable line no longer stops breathing at the start; such lines are skipped.
+
+**Earlier (0.2.56):** Fixes "hitting the context wall while the recall volume is being written": landmarks and weekly/monthly roll-ups now run after the graft, the trigger line moves earlier automatically based on window size and measured growth, and if the window hits the wall before the volume is ready you get a notification and the graft happens as soon as it is written. Safe for 200K windows.
 
 **Earlier (0.2.54):** Typing during a graft no longer corrupts `/resume`; an unsent draft in the box is cleared.
 

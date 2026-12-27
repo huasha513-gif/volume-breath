@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.57（2026-12-28，会话里夹着全是空字节的坏行也能呼吸）
+
+毛病：一扇窗的会话文件里有一行两千多字节全是 `\x00`（进程写到一半被打断留下的），读会话时把这一行整个字节串直接交给 `json.loads`，它按开头几个字节猜编码，猜成了 utf-32-be，抛 `UnicodeDecodeError`，呼吸在开头就停了。
+
+怎么修的：读会话的那一处（`Session._take`）改成先按 utf-8 解码再解析；空字节行、半截行、读不懂的行跳过（行号照数、字节偏移照走，跟插件里别处读坏行的做法一样）。其余读会话的地方本来就包着 `except ValueError`，没动。新测例 `tests/test_nullline_1228.py`。
+
+**English:** a session file containing a line made entirely of NUL bytes (a half-written line from an interrupted process) stopped breathing at the start: the raw bytes went straight to `json.loads`, which guessed UTF-32-BE and raised `UnicodeDecodeError`. Session lines are now decoded as UTF-8 first, and unreadable lines (NUL-only, truncated, garbage) are skipped while line numbers and byte offsets stay correct.
+
 ## 0.2.56（2026-12-27，写回忆期间不撞墙）
 
 毛病：一个 24 万墙的窗，21 万开始呼吸，写回忆到能接回用了十五分钟（写卷七分钟，后面归档、情感地标、周记又是八分钟），这期间对方一直在聊，又长了三万多，先撞了 Claude Code 的墙：窗说不了话，对方说"接吧"它也收不到。200K 窗口的人都会碰上。

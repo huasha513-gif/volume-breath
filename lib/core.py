@@ -300,9 +300,15 @@ class Session:
     def _take(self, raw, off, new):
         i = self.lines
         self.lines += 1
-        if not raw.strip():
+        if not raw.strip(b" \t\r\n\x00"):
             return
-        d = json.loads(raw)
+        try:
+            # 0.2.57: 按 utf-8 解; bytes 直接喂 json.loads 会自己猜编码, 一行全是 \x00 的坏行被猜成 utf-32 抛错, 整个呼吸停在开头
+            d = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return       # 读不懂的坏行(半截/乱码)跳过, 跟别处一样; 行号照数, 偏移照走
+        if not isinstance(d, dict):
+            return
         if d.get("type") in TRANSCRIPT_TYPES and d.get("uuid") and not d.get("isSidechain"):
             r = _lean(d, i)
             self._note_tools(d, r)
