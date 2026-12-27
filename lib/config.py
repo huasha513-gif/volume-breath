@@ -140,6 +140,8 @@ DEFAULTS = {
     "rollup_settle_days": None,      # 0.2.34: {"monthly": 14, "quarterly": 30, "yearly": 30} 的覆盖; None = 缺省
     "size_by_window": True,         # 0.2.32: True = block_cap_tokens / keep_raw / graft_cap / cut_band 缺省按窗口大小比例出(配置里自己写了的不动), 见 window_tokens 〔0.2.32 起缺省 True〕
     "window_tokens": None,           # 0.2.32: 这个窗的上下文大小; None = trigger_tokens / 0.88
+    "preflight_first": True,        # 0.2.58: 首回呼吸(卷册一卷没有)开工前现场体检, 会话读不出/写卷程序找不到就不开; 体检命令 breath preflight
+    "preflight_targets": [],        # 0.2.58: breath preflight --all 额外体检的会话(钩子见不到的, 比如别的程序自己管呼吸的窗): [{name, path, sid?, volumes_dir?, window_tokens?, trigger_tokens?, plan?}]
     "block_cap_tokens": None,        # 0.2.32: 回忆块顶(token, 按 token_estimator 估); None = size_by_window 开着时取窗口×8%, 否则不设顶. 超了只收(指针→周记)、还超只记岔路账, 不自动砍
     "open_pack_floor": 90000,        # 0.2.42: 这个窗(门牌)还没按真用量校过时, 接回后"开场包+系统提示"至少按这么多 token 算(窗口小的按窗口 9% 封顶); 0 = 不保底(老样子)
     "block_cap_demote": True,        # 0.2.42: 回忆块超过 block_cap_tokens 时, 从最老的带①④⑤的归档卷起一档档降成"只留没办完的②和目录"; False = 只记岔路账请本人看(老样子)

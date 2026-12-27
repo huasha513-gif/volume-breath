@@ -376,6 +376,12 @@ class Engine(Run):
             if self.cyc["n"] > 1:
                 self.log(f"本周期第 {self.cyc['n']} 回呼吸(整理好了记号 {self.cyc['todo_done_at']}, 核账兵交回记号 {self.cyc['audit_back_at']})")
             self.clear_old_signals()
+            if not getattr(self.vols, "entries", True) and self.cfg.get("preflight_first", True):
+                import vb_preflight      # 0.2.58: 首回呼吸先现场体检(只读); 会话读不出、写卷程序找不到就不开, 免得停在半路
+                why = vb_preflight.first_gate(self.sid, self.path, a.cwd or "", self.pane, self.cfg, getattr(self.vols, "dir", None))
+                if why:
+                    raise Stop(f"首回呼吸体检没过, 这回不开: {why}(体检: breath preflight --session {self.sid})")
+                self.log("首回呼吸: 开工前体检过了(会话文件、写卷程序)")
             vb_notes.CARD = bool(self.cfg.get("todo_card_cmd"))
             self.pick_claude()
             self.purge_texts()

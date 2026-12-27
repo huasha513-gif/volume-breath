@@ -4,9 +4,9 @@
 
 ---
 
-# volume-breath · 分卷呼吸（Claude Code 插件，0.2.57）
+# volume-breath · 分卷呼吸（Claude Code 插件，0.2.58）
 
-> **最近更新**：0.2.57 —— 会话文件里夹着一行全是空字节的坏行（写到一半被打断留下的）也能呼吸，不再在开头停住。
+> **最近更新**：0.2.58 —— 新增只读的呼吸前体检 `breath preflight`（在复制件上空跑呼吸前半段，查坏行、切点、墙余量、写卷程序、窗格），首回呼吸的窗开工前先过体检，会话读不出或写卷程序找不到就不开。
 > 0.2.56 —— 治"写回忆期间撞墙"：情感地标、周记、月记挪到接回以后补，接回只等新卷；开始线按窗口和上回实测增长自动往前挪；卷还没写好就撞墙，先发一声通知、写好立刻自己接回。200K 小窗也不会在写回忆时顶到墙。
 > 0.2.54 —— 接回那一刻有人往框里打字，不再粘进 `/resume`（框里没发出去的半句会被清掉；正好夹进字就清掉重打）。
 > 0.2.53 —— 接回那几秒从别处递进来的话不再粘进 `/resume`（以前话会被吞、接回失败）。
@@ -121,6 +121,8 @@ claude plugin install volume-breath@volume-breath-local
 | `keep_raw` | 300000 | 切点之后保留多少 token 的原话（估值） |
 | `defer_extras` | true | 0.2.56：情感地标（重挑、这回归档卷挑的那几行）、周记、月/季/年记挪到接回以后在后台补，写进卷册、下回呼吸起用上；接回只等新卷写好、核对过、归档。实测这几步在小模型上要五六分钟，挪走以后写回忆期间少长一大截。false = 老样子 |
 | `trigger_auto_reserve` | true | 0.2.56：开始线自动往前挪：墙（约窗口×0.92）减去"上回开始到接回又长了多少"×1.5（最多留窗口三成），比 `trigger_tokens` 低才用它；还没量过就照 `trigger_tokens`。1M 窗缺省几乎不动，200K 窗会提前开。false = 只认 `trigger_tokens` |
+| `preflight_first` | true | 0.2.58：卷册一卷没有（首回呼吸）时，开工前现场体检一回（同 `breath preflight`，不算切点）；会话一条都读不出、写卷程序找不到就不开，发"没成"通知说为什么。墙余量不够只报不拦 |
+| `preflight_targets` | [] | 0.2.58：`breath preflight --all` 额外体检的会话（钩子见不到的，比如别的程序自己管呼吸的窗）：`[{"name", "path", "sid"?, "volumes_dir"?, "window_tokens"?, "trigger_tokens"?, "plan"?}]` |
 | `reach_text_s` / `reach_call_s` | 900 / 900 | 找人两步：窗报了"整理好了"（没配核账兵的从开始纸条算）后，对方这么多秒没在会话里说话递第一张纸条；再这么多秒再递第二张。程序只递纸条，不发短信不打电话 |
 | `note_via_hook` / `note_hook_stop` / `note_hook_ttl_s` | true / "context" / 1800 | 0.2.31 加、0.2.32 起缺省开：纸条递不进输入框（窗在忙、框里有草稿）时，不再试满次数就放过，而是放进待递队列（`<数据目录>/state/<会话号>.mailbox/`），下一次钩子醒来——每个工具之后（PostToolUse）、对方下一句话（UserPromptSubmit）、一轮结束（Stop）——把它当 `additionalContext` 带进模型那一轮，屏上同时说一句【呼吸·补递】。窗空闲时仍是老路（往输入框打字），两条路同一张纸条只递一回。`note_hook_stop`：`"context"` = Stop 钩子用 `hookSpecificOutput.additionalContext`（新版 CC，不当错误显示）；`"block"` = `decision:block`+`reason`（老版 CC 也认，屏上显示成钩子拦截）；`"off"` = 一轮结束时不带。`note_hook_ttl_s`：队里的纸条最多等这么久，过了作废（移进 `expired/`，不删）。`note_via_hook: false` = 完全退回老样子 |
 | `token_estimator` | "cjk" | 0.2.32 起缺省 `"cjk"`（0.2.31 加）：回忆块/新卷怎么估 token。`"flat"` = 老样子字数×0.8；`"cjk"` = 按字符种类折（汉字 1.28、英数 0.37、ASCII 标点 0.88、空白 0、其他 4.0），实测回忆块误差 <1%。同时管归档门槛里"现役卷合计"的估法 |
@@ -301,7 +303,7 @@ VOLUME_BREATH_BOOK_KEY=backend  claude
 `undo`、`doctor`、`status` 这三条**只给人手敲**：命令文件里写了 `disable-model-invocation: true`，窗里的模型不能自己去调它们，兜底说明是"这个命令要你自己在输入框里敲，模型替你调看不到结果"（2.1.332 上见过模型接回成功后自己调了一次接回命令，没经过钩子，看到的是兜底说明，反过来告诉人"接回没成功"）。
 - `/volume-breath:doctor`：体检（只读）
 
-命令行（会话外或窗里让模型跑）：`bin/breath status|undo|doctor|config|todo-done|todo-view|todo-roll|ready|wallwatch|run`（`breath` 指 `<插件目录>/bin/breath`，不在 PATH 上，纸条里给的是完整命令）；`todo-done` 报"整理好了"，`ready` 放行接回，`wallwatch` 撞墙兜底（见上，一般交给定时任务跑），`run --session SID --path 会话文件 --cwd 目录 --pane %N` 是钩子到线时起一程呼吸用的入口，平时不用手敲。
+命令行（会话外或窗里让模型跑）：`bin/breath status|undo|doctor|preflight|config|todo-done|todo-view|todo-roll|ready|wallwatch|run`（`breath` 指 `<插件目录>/bin/breath`，不在 PATH 上，纸条里给的是完整命令）；`todo-done` 报"整理好了"，`ready` 放行接回，`wallwatch` 撞墙兜底（见上，一般交给定时任务跑），`preflight --session SID` 或 `preflight --all [--report 文件]` 只读体检（0.2.58，在复制件上空跑呼吸前半段，建议每晚定时跑一次，首回呼吸前尤其要过），`run --session SID --path 会话文件 --cwd 目录 --pane %N` 是钩子到线时起一程呼吸用的入口，平时不用手敲。
 
 ## 体检（doctor，只读）
 
@@ -347,7 +349,7 @@ docs/design.md             设计说明
 
 ## English (short)
 
-**Recent update (0.2.57):** A session file containing a NUL-only or otherwise unreadable line no longer stops breathing at the start; such lines are skipped.
+**Recent update (0.2.58):** New read-only `breath preflight` dry-runs the first half of a breath on a copy (bad lines, cut, wall room, writer binary, tmux pane); before a session's first breath the engine runs the same check and does not start if the session is unreadable or no writer is found.
 
 **Earlier (0.2.56):** Fixes "hitting the context wall while the recall volume is being written": landmarks and weekly/monthly roll-ups now run after the graft, the trigger line moves earlier automatically based on window size and measured growth, and if the window hits the wall before the volume is ready you get a notification and the graft happens as soon as it is written. Safe for 200K windows.
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.58（2026-12-28，呼吸前体检：首回呼吸的窗先过体检）
+
+为什么：一周里几回呼吸出事都是真呼吸那一刻才炸——首回呼吸的窗会话里夹着坏行停在开头、写卷程序的版本不认这个模型、小窗开始线离墙只剩几千、窗格换了纸条递不进。每回只在几扇老窗的复制件上跑通就算过，各窗各自的情况没先试过。
+
+加了什么：
+- `breath preflight --session SID` / `breath preflight --all [--report 文件]`：只读体检。在临时目录里拷一份会话和卷册，空跑呼吸前半段：整本读一遍（坏行、编码、特别大的行）、卷册在不在（一卷没有 = 首回）、照真呼吸算一遍切点和接回后估量、开始线到墙（窗口×0.92）的余量够不够写卷期间再长的量（上回实测；没实测时小窗按 3 万、1M 窗按 2 万估）、写卷程序找得到哪个、窗格还在不在。不写卷、不接回、不碰现役会话和卷册；结果另存 `state/<会话>.preflight.json`，不动呼吸的状态文件。`--all` 体检钩子 14 天内见过的会话，外加配置 `preflight_targets` 里列的（钩子见不到、别的程序自己管呼吸的窗）。有不过的退出码 1，适合挂每晚定时任务。
+- 首回呼吸开工前的门（`preflight_first`，缺省 true）：卷册一卷没有时，开工前现场体检一回；会话一条都读不出、写卷程序找不到，这回就不开（发"没成"通知并说为什么），免得停在半路。墙余量不够不拦——拦了窗照样往墙上长，更糟——只在体检页上报。
+- 新测例 `tests/test_preflight_1228.py`。
+
+**English:** new read-only `breath preflight` (`--session SID` or `--all`, optional `--report FILE`). On a temporary copy of the session and its volumes it dry-runs the first half of a breath: scans every line (NUL-only, non-UTF-8, truncated, oversized), checks whether a volume book exists (none = first breath), computes the cut and post-graft estimate exactly as a real breath would, checks the room between the start line and the wall (about 92% of the window) against the growth measured last time (or 30k for small windows / 20k for 1M windows when unmeasured), resolves the writer binary, and checks that the tmux pane still exists. It never writes a volume, never grafts and never touches the live session or volumes; results go to a separate `state/<session>.preflight.json`. `--all` covers every session the hook has seen in the last 14 days plus `preflight_targets` from the config; exit code 1 when anything fails, so it can run from a nightly timer. New `preflight_first` (default true): before a session's first breath the engine runs the same check and refuses to start (with a "failed" notice saying why) if the session cannot be read at all or no writer binary is found. Insufficient wall room is reported, not blocked.
+
 ## 0.2.57（2026-12-28，会话里夹着全是空字节的坏行也能呼吸）
 
 毛病：一扇窗的会话文件里有一行两千多字节全是 `\x00`（进程写到一半被打断留下的），读会话时把这一行整个字节串直接交给 `json.loads`，它按开头几个字节猜编码，猜成了 utf-32-be，抛 `UnicodeDecodeError`，呼吸在开头就停了。
